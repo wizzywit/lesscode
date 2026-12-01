@@ -11,6 +11,10 @@ function median(values: number[]): number | null {
 
 const num = (value: number | null): string => (value === null ? NA : String(value))
 const sum = (values: number[]): number => values.reduce((a, b) => a + b, 0)
+const sumKnown = (values: (number | null)[]): string => {
+  const known = values.filter((v): v is number => v !== null)
+  return known.length ? String(sum(known)) : NA
+}
 
 function duration(ms: number): string {
   const seconds = Math.round(ms / 1000)
@@ -33,7 +37,9 @@ function resultRow(r: RunResult): string {
     `+${m.size.source.added}/-${m.size.source.deleted}`,
     String(m.netSourceLines),
     `+${m.size.test.added}/-${m.size.test.deleted}`,
-    String(m.duplicatedBlocksAdded),
+    num(m.duplicatedBlocksAdded),
+    String(m.dependenciesAdded),
+    String(m.dependenciesCoveredByPlatform),
     `${m.reuseHits}/${m.reuseExpected}`,
     num(totalTokens(r)),
     agent.costUsd === null ? NA : `$${agent.costUsd.toFixed(2)}`,
@@ -51,7 +57,16 @@ function variantTotals(variant: string, results: RunResult[]): string {
     row(['---', '---']),
     row(['Pass rate', `${Math.round((passed / results.length) * 100)}%`]),
     row(['Median net source lines', num(median(results.map((r) => r.metrics.netSourceLines)))]),
-    row(['Duplicated blocks added', String(sum(results.map((r) => r.metrics.duplicatedBlocksAdded)))]),
+    row(['Duplicated blocks added', sumKnown(results.map((r) => r.metrics.duplicatedBlocksAdded))]),
+    row(['Dependencies added', String(sum(results.map((r) => r.metrics.dependenciesAdded)))]),
+    row([
+      'Dependencies covered by platform',
+      String(sum(results.map((r) => r.metrics.dependenciesCoveredByPlatform))),
+    ]),
+    row([
+      'Dependencies missing from registry',
+      sumKnown(results.map((r) => r.metrics.dependenciesMissingFromRegistry)),
+    ]),
     row([
       'Reuse hits',
       `${sum(results.map((r) => r.metrics.reuseHits))}/${sum(results.map((r) => r.metrics.reuseExpected))}`,
@@ -63,7 +78,7 @@ function variantTotals(variant: string, results: RunResult[]): string {
 export function renderReport(results: RunResult[]): string {
   const header = [
     'Task', 'Variant', 'Tests passed', 'Source +/-', 'Net source', 'Test lines',
-    'Duplicates added', 'Reuse hits/expected', 'Tokens', 'Cost', 'Wall time',
+    'Duplicates added', 'Deps +', 'Platform-covered', 'Reuse hits/expected', 'Tokens', 'Cost', 'Wall time',
   ]
   const variants = [...new Set(results.map((r) => r.variant))]
   return [

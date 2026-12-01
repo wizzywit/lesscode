@@ -5,12 +5,18 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { countClones } from './metrics.ts'
+import { missingFromRegistry } from './deps.ts'
+import { countClones, runTests } from './metrics.ts'
 import { runBench, type BenchConfig, type RunResult } from './run.ts'
 
 vi.mock('./metrics.ts', async (original) => {
   const actual = await original<typeof import('./metrics.ts')>()
-  return { ...actual, countClones: vi.fn(actual.countClones) }
+  return { ...actual, countClones: vi.fn(actual.countClones), runTests: vi.fn(actual.runTests) }
+})
+
+vi.mock('./deps.ts', async (original) => {
+  const actual = await original<typeof import('./deps.ts')>()
+  return { ...actual, missingFromRegistry: vi.fn(async () => [] as string[] | null) }
 })
 
 const run = promisify(execFile)
@@ -115,7 +121,49 @@ describe('runBench', () => {
     expect(result.metrics.size.source.added).toBe(1)
     expect(result.metrics.netSourceLines).toBe(1)
     expect(result.metrics.testsPassed).toBe(true)
-    expect(result.metrics.duplicatedBlocksAdded).toBe(0)
+    expect(result.metrics.duplicatedBlocksAdded).toBeNull()
     expect(result.agent.rawOutput).toContain('jscpd boom')
+  })
+
+  it('counts clones before it runs the tests', async () => {
+    const order: string[] = []
+    vi.mocked(countClones).mockImplementation(async () => {
+      order.push('clones')
+      return 0
+    })
+    vi.mocked(runTests).mockImplementationOnce(async () => {
+      order.push('tests')
+      return true
+    })
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    await runBench(config, { task: 't1', variant: 'a' })
+    expect(order).toEqual(['clones', 'clones', 'tests'])
+    vi.mocked(countClones).mockReset()
+  })
+
+  it('records dependency metrics and skips trusted scopes in the registry check', async () => {
+    const repo = join(base, 'repo')
+    await writeFile(join(repo, '.npmrc'), '@acme:registry=https://npm.acme.test/\n')
+    await git(repo, 'add', '-A')
+    await git(repo, 'commit', '-q', '-m', 'npmrc')
+    await writeTask('t3', {}, await git(repo, 'rev-parse', 'HEAD'), repo)
+    vi.mocked(missingFromRegistry).mockResolvedValueOnce(['@x/y'])
+    config.agent = { command: [process.execPath, FAKE, 'edit-dep'] }
+    const dir = await runBench(config, { task: 't3', variant: 'a' })
+    const { metrics } = await read(dir, 't3.a.json')
+    expect(vi.mocked(missingFromRegistry).mock.calls.at(-1)?.[0]).toEqual(['left-pad', '@x/y'])
+    expect(metrics.dependenciesAdded).toBe(3)
+    expect(metrics.dependenciesCoveredByPlatform).toBe(1)
+    expect(metrics.dependenciesMissingFromRegistry).toBe(1)
+    expect(metrics.dependenciesFailingVetting).toBeNull()
+  })
+
+  it('records null when the registry check fails', async () => {
+    vi.mocked(missingFromRegistry).mockResolvedValueOnce(null)
+    config.agent = { command: [process.execPath, FAKE, 'edit-dep'] }
+    const dir = await runBench(config, { task: 't1', variant: 'a' })
+    const { metrics } = await read(dir, 't1.a.json')
+    expect(metrics.dependenciesAdded).toBe(3)
+    expect(metrics.dependenciesMissingFromRegistry).toBeNull()
   })
 })

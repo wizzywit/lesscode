@@ -14,10 +14,14 @@ export interface RunMetrics {
   testsPassed: boolean
   size: SizeCount
   netSourceLines: number
-  duplicatedBlocksAdded: number
+  duplicatedBlocksAdded: number | null
   reuseHits: number
   reuseExpected: number
   prCount: number
+  dependenciesAdded: number
+  dependenciesCoveredByPlatform: number
+  dependenciesMissingFromRegistry: number | null
+  dependenciesFailingVetting: number | null
 }
 
 function jscpdBin(): string {

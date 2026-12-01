@@ -8,7 +8,10 @@ function result(over: {
   variant?: string
   passed?: boolean
   net?: number
-  dup?: number
+  dup?: number | null
+  deps?: number
+  covered?: number
+  missing?: number | null
   hits?: number
   tokens?: { input: number; output: number } | null
   cost?: number | null
@@ -29,7 +32,11 @@ function result(over: {
       testsPassed: over.passed ?? true,
       size: { source: line(over.net ?? 10, 0), test: line(4, 0), excluded: line(0, 0), pureDeletion: false },
       netSourceLines: over.net ?? 10,
-      duplicatedBlocksAdded: over.dup ?? 0,
+      duplicatedBlocksAdded: over.dup === undefined ? 0 : over.dup,
+      dependenciesAdded: over.deps ?? 0,
+      dependenciesCoveredByPlatform: over.covered ?? 0,
+      dependenciesMissingFromRegistry: over.missing === undefined ? 0 : over.missing,
+      dependenciesFailingVetting: null,
       reuseHits: over.hits ?? 1,
       reuseExpected: 2,
       prCount: 1,
@@ -67,5 +74,27 @@ describe('renderReport', () => {
     const md = renderReport([result({ dup: 2, hits: 1 }), result({ dup: 3, hits: 2 })])
     expect(md).toMatch(/Duplicated blocks added \| 5 \|/)
     expect(md).toMatch(/Reuse hits \| 3\/4 \|/)
+  })
+
+  it('shows n/a for a failed clone count and skips it in the sum', () => {
+    const md = renderReport([result({ task: 'a', dup: null }), result({ task: 'b', dup: 3 })])
+    expect(md).toMatch(/\| a \| baseline \|.*\| n\/a \|/)
+    expect(md).toMatch(/Duplicated blocks added \| 3 \|/)
+  })
+
+  it('shows n/a when no clone count succeeded', () => {
+    expect(renderReport([result({ dup: null })])).toMatch(/Duplicated blocks added \| n\/a \|/)
+  })
+
+  it('has dependency columns and per-variant sums', () => {
+    const md = renderReport([
+      result({ deps: 2, covered: 1, missing: 1 }),
+      result({ deps: 3, covered: 0, missing: null }),
+    ])
+    expect(md).toContain('Deps +')
+    expect(md).toContain('Platform-covered')
+    expect(md).toMatch(/Dependencies added \| 5 \|/)
+    expect(md).toMatch(/Dependencies covered by platform \| 1 \|/)
+    expect(md).toMatch(/Dependencies missing from registry \| 1 \|/)
   })
 })

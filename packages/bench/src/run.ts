@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { countNumstat } from '@parsimony/core'
 import { type AgentConfig, type AgentRun, runAgent } from './agent.ts'
+import { addedDependencies, missingFromRegistry, platformCovered, trustedScopes } from './deps.ts'
 import { countClones, reuseHits, type RunMetrics, runTests } from './metrics.ts'
 import { type BenchTask, loadTasks } from './task.ts'
 import { captureDiff, prepareWorkspace } from './workspace.ts'
@@ -43,6 +44,10 @@ const emptyMetrics = (task: BenchTask): RunMetrics => ({
   reuseHits: 0,
   reuseExpected: task.expectedReuse.length,
   prCount: 1,
+  dependenciesAdded: 0,
+  dependenciesCoveredByPlatform: 0,
+  dependenciesMissingFromRegistry: null,
+  dependenciesFailingVetting: null,
 })
 
 const failedAgent = (rawOutput: string): AgentRun => ({
@@ -60,6 +65,22 @@ async function runSetup(cmd: string, cwd: string): Promise<void> {
   } catch (err) {
     const stderr = (err as { stderr?: string }).stderr ?? ''
     throw new Error(`${message(err)}\n${stderr}`)
+  }
+}
+
+async function dependencyMetrics(
+  dir: string,
+  baseCommit: string,
+): Promise<Pick<RunMetrics, 'dependenciesAdded' | 'dependenciesCoveredByPlatform' | 'dependenciesMissingFromRegistry'>> {
+  const added = await addedDependencies(dir, baseCommit)
+  const names = [...new Set(added.map((d) => d.name))]
+  const scopes = await trustedScopes(dir)
+  const untrusted = names.filter((n) => !scopes.some((s) => n.startsWith(`${s}/`)))
+  const missing = await missingFromRegistry(untrusted)
+  return {
+    dependenciesAdded: added.length,
+    dependenciesCoveredByPlatform: platformCovered(names).length,
+    dependenciesMissingFromRegistry: missing?.length ?? null,
   }
 }
 
@@ -110,9 +131,18 @@ async function runOne(
   let agent = failedAgent('')
   let metrics = emptyMetrics(task)
   let patch = ''
+  const errors: string[] = []
+  const attempt = async <T>(fn: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await fn()
+    } catch (err) {
+      errors.push(message(err))
+      return undefined
+    }
+  }
+  const clonesBefore = await attempt(() => countClones(dir))
+  const timeoutMs = (task.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES) * 60000
   try {
-    const clonesBefore = await countClones(dir)
-    const timeoutMs = (task.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES) * 60000
     agent = await runAgent(config.agent, task.prompt, dir, timeoutMs)
     const diff = await captureDiff(dir, task.commit)
     patch = diff.patch
@@ -123,11 +153,15 @@ async function runOne(
       netSourceLines: size.source.added - size.source.deleted,
       reuseHits: reuseHits(diff.patch, task.expectedReuse),
     }
+    Object.assign(metrics, await attempt(() => dependencyMetrics(dir, task.commit)))
+    const clonesAfter = await attempt(() => countClones(dir))
+    metrics.duplicatedBlocksAdded =
+      clonesBefore === undefined || clonesAfter === undefined ? null : clonesAfter - clonesBefore
     metrics.testsPassed = await runTests(task.test, dir)
-    metrics.duplicatedBlocksAdded = (await countClones(dir)) - clonesBefore
   } catch (err) {
-    agent = { ...agent, rawOutput: `${agent.rawOutput}\n${message(err)}`.trim() }
+    errors.push(message(err))
   }
+  if (errors.length) agent = { ...agent, rawOutput: `${agent.rawOutput}\n${errors.join('\n')}`.trim() }
   await writeResult(runDir, { ...base, agent, metrics }, patch)
 }
 

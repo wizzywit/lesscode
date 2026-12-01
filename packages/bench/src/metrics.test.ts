@@ -1,6 +1,8 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { countClones, reuseHits, runTests } from './metrics.ts'
 
@@ -73,6 +75,17 @@ describe('countClones', () => {
     expect(await countClones(dir)).toBe(0)
     await writeFile(join(dir, 'b.ts'), fn('f'))
     expect(await countClones(dir)).toBe(1)
+  })
+
+  it('ignores git-ignored files', async () => {
+    const dir = await tmp()
+    await promisify(execFile)('git', ['init', '-q'], { cwd: dir })
+    await writeFile(join(dir, '.gitignore'), 'dist/\n')
+    await writeFile(join(dir, 'a.ts'), fn('f'))
+    await mkdir(join(dir, 'dist'))
+    await writeFile(join(dir, 'dist', 'x.ts'), fn('f'))
+    await writeFile(join(dir, 'dist', 'y.ts'), fn('f'))
+    expect(await countClones(dir)).toBe(0)
   })
 
   it('returns 0 when there are no ts files', async () => {
