@@ -423,7 +423,13 @@ Added after the design gained capability 4 (dependencies). Spec: `docs/design.md
 interface AddedDependency { name: string; dev: boolean; manifest: string } // manifest = repo-relative package.json path
 addedDependencies(dir: string, baseCommit: string): Promise<AddedDependency[]>
 platformCovered(names: string[]): string[]   // names e18e lists with a native or micro-utility replacement
+missingFromRegistry(names: string[], fetchFn?: typeof fetch): Promise<string[] | null>
+  // GET https://registry.npmjs.org/<encoded name>; 404 = missing; any network error or non-404 failure = null for the whole call
 ```
+
+- `RunMetrics` also gains `dependenciesMissingFromRegistry: number | null`. Existence is recorded at run time, because a hallucinated name can be registered by an attacker later, and that evidence cannot be recovered afterwards.
+- Names under scopes trusted by the workspace `.npmrc` are skipped.
+- Tests inject `fetchFn`, so no test touches the network.
 
 - `RunMetrics` gains:
   - `dependenciesAdded: number`
@@ -445,6 +451,9 @@ Ruling: the "would fail vetting" count (`--vet`) is not computed in this task, b
   - `ignores manifests under node_modules`
   - `does not throw on invalid JSON`
   - `platformCovered lists packages e18e replaces natively`: include one name the installed dataset lists as native (pick it from the dataset at implementation time and name it in the test) and `react`. Expected: only the former.
+  - `missingFromRegistry reports 404 names`: a fake fetch returns 404 for `made-up-pkg-xyz` and 200 for `react`. Expected: `['made-up-pkg-xyz']`.
+  - `missingFromRegistry returns null on network failure`: the fake fetch throws.
+  - `missingFromRegistry encodes scoped names`: `@scope/pkg` is requested as `@scope%2fpkg`.
 
 - [ ] **Step 2: Run to verify failure**
 
