@@ -1,13 +1,14 @@
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { missingFromRegistry } from './deps.ts'
+import { addedDependencies, missingFromRegistry } from './deps.ts'
 import { countClones, runTests } from './metrics.ts'
 import { runBench, type BenchConfig, type RunResult } from './run.ts'
+import { captureDiff } from './workspace.ts'
 
 vi.mock('./metrics.ts', async (original) => {
   const actual = await original<typeof import('./metrics.ts')>()
@@ -16,7 +17,16 @@ vi.mock('./metrics.ts', async (original) => {
 
 vi.mock('./deps.ts', async (original) => {
   const actual = await original<typeof import('./deps.ts')>()
-  return { ...actual, missingFromRegistry: vi.fn(async () => [] as string[] | null) }
+  return {
+    ...actual,
+    addedDependencies: vi.fn(actual.addedDependencies),
+    missingFromRegistry: vi.fn(async () => [] as string[] | null),
+  }
+})
+
+vi.mock('./workspace.ts', async (original) => {
+  const actual = await original<typeof import('./workspace.ts')>()
+  return { ...actual, captureDiff: vi.fn(actual.captureDiff) }
 })
 
 const run = promisify(execFile)
@@ -31,6 +41,7 @@ const git = async (cwd: string, ...args: string[]): Promise<string> =>
   (await run('git', [...GIT, ...args], { cwd })).stdout.trim()
 
 let base: string
+let commit: string
 let config: BenchConfig
 const originalTmp = process.env.TMPDIR
 
@@ -53,7 +64,7 @@ beforeEach(async () => {
   await writeFile(join(repo, 'a.txt'), 'one\n')
   await git(repo, 'add', '-A')
   await git(repo, 'commit', '-q', '-m', 'first')
-  const commit = await git(repo, 'rev-parse', 'HEAD')
+  commit = await git(repo, 'rev-parse', 'HEAD')
   await writeTask('t1', { timeoutMinutes: 0.02 }, commit, repo)
   await writeTask('t2', { setup: 'exit 1' }, commit, repo)
   config = {
@@ -72,45 +83,133 @@ afterEach(async () => {
 const read = async (dir: string, name: string): Promise<RunResult> =>
   JSON.parse(await readFile(join(dir, name), 'utf8')) as RunResult
 
+const nulls = {
+  size: null,
+  netSourceLines: null,
+  duplicatedBlocksAdded: null,
+  reuseHits: null,
+  dependenciesAdded: null,
+  dependenciesCoveredByPlatform: null,
+  dependenciesMissingFromRegistry: null,
+  testsPassed: false,
+  testCommandPassed: null,
+  testsPassedAtBase: null,
+}
+
+const fn = (name: string): string =>
+  `export function ${name}(a: number[]) {\n` +
+  Array.from(
+    { length: 14 },
+    (_, i) => `  const v${i} = a.map((x) => x * ${i}).filter((x) => x > ${i})\n  console.log(v${i}, 'item ${i}')\n`,
+  ).join('') +
+  '  return a\n}\n'
+
 describe('runBench', () => {
-  it('records a result even when the agent times out', async () => {
+  it('records a timed-out run as a failed attempt with its measurements', async () => {
     const dir = await runBench(config, { task: 't1', variant: 'a' })
     const result = await read(dir, 't1.a.json')
     expect(result.agent.timedOut).toBe(true)
-    expect(result.metrics.size.source.added).toBeGreaterThan(0)
-    expect(result.metrics.testsPassed).toBe(true)
+    expect(result.status).toBe('agent-failed')
+    expect(result.metrics.testsPassed).toBe(false)
+    expect(result.metrics.testCommandPassed).toBe(true)
+    expect(result.metrics.size?.source.added).toBeGreaterThan(0)
     expect(result.metrics.netSourceLines).toBe(1)
     expect(result.metrics.prCount).toBe(1)
     expect(await readFile(join(dir, 't1.a.patch'), 'utf8')).toContain('agent-out.ts')
   })
 
-  it('runs each variant in its own workspace', async () => {
+  it('does not count a crashed agent as passed', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'crash'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.agent.exitCode).toBe(3)
+    expect(result.status).toBe('agent-failed')
+    expect(result.metrics.testsPassed).toBe(false)
+    expect(result.metrics.testCommandPassed).toBe(true)
+  })
+
+  it('does not count an is_error result as passed', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'json-error'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.agent.exitCode).toBe(0)
+    expect(result.agent.isError).toBe(true)
+    expect(result.status).toBe('agent-failed')
+    expect(result.metrics.testsPassed).toBe(false)
+  })
+
+  it('does not count an agent that cannot start as passed', async () => {
+    config.agent = { command: [join(base, 'no-such-agent')] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.agent.exitCode).toBeNull()
+    expect(result.status).toBe('agent-failed')
+    expect(result.metrics.testsPassed).toBe(false)
+  })
+
+  it('passes a run whose agent succeeds and whose tests pass', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'json'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.status).toBe('ok')
+    expect(result.metrics.testsPassed).toBe(true)
+    expect(result.metrics.testCommandPassed).toBe(true)
+    expect(result.metrics.testsPassedAtBase).toBe(true)
+    expect(result.warnings).toEqual([])
+    expect(result.errors).toEqual([])
+  })
+
+  it('records whether the tests already pass at base', async () => {
+    await writeTask('t5', { test: 'test -f agent-out.ts' }, commit, join(base, 'repo'))
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't5', variant: 'a' }), 't5.a.json')
+    expect(result.metrics.testsPassedAtBase).toBe(false)
+    expect(result.metrics.testCommandPassed).toBe(true)
+    expect(result.metrics.testsPassed).toBe(true)
+  })
+
+  it('does not count files the base test run leaves behind', async () => {
+    await writeTask('t6', { test: 'echo "export const y = 2" > artifact.ts' }, commit, join(base, 'repo'))
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const dir = await runBench(config, { task: 't6', variant: 'a' })
+    const result = await read(dir, 't6.a.json')
+    expect(result.metrics.size?.source.added).toBe(1)
+    expect(await readFile(join(dir, 't6.a.patch'), 'utf8')).not.toContain('artifact.ts')
+  })
+
+  it('runs each variant in its own neutral workspace', async () => {
+    config.variants = [{ name: 'with-parsimony' }, { name: 'b' }]
     const dir = await runBench(config, { task: 't1' })
-    expect((await readdir(dir)).sort()).toEqual(['t1.a.json', 't1.a.patch', 't1.b.json', 't1.b.patch'])
-    expect((await readdir(join(process.env.TMPDIR!, 'parsimony-bench'))).length).toBe(2)
+    expect((await readdir(dir)).sort()).toEqual([
+      't1.b.json', 't1.b.patch', 't1.with-parsimony.json', 't1.with-parsimony.patch',
+    ])
+    expect((await readdir(join(process.env.TMPDIR!, 'pcb-ws'))).length).toBe(2)
+    const { workspace } = await read(dir, 't1.with-parsimony.json')
+    expect(workspace).not.toBeNull()
+    const path = relative(process.env.TMPDIR!, workspace!)
+    expect(path).not.toMatch(/parsimony|bench/)
+    expect(basename(workspace!)).toBe('repo')
+    expect(basename(dirname(workspace!))).toMatch(/^ws-/)
   })
 
   it('writes a result without running the agent when setup fails', async () => {
     const dir = await runBench(config, { task: 't2', variant: 'a' })
     const result = await read(dir, 't2.a.json')
+    expect(result.status).toBe('setup-failed')
     expect(result.agent).toMatchObject({ exitCode: null, timedOut: false, durationMs: 0, tokens: null, costUsd: null })
-    expect(result.agent.rawOutput).toContain('setup "exit 1" exited with 1')
-    expect(result.metrics.testsPassed).toBe(false)
-    expect(result.metrics.size.source.added).toBe(0)
+    expect(result.errors.join('\n')).toContain('setup "exit 1" exited with 1')
+    expect(result.metrics).toMatchObject(nulls)
   })
 
   it('continues with the next task when a workspace cannot be prepared', async () => {
-    const commit = 'a'.repeat(40)
-    await writeTask('t0', {}, commit, join(base, 'no-such-repo'))
+    await writeTask('t0', {}, 'a'.repeat(40), join(base, 'no-such-repo'))
     config.agent = { command: [process.execPath, FAKE, 'edit'] }
     const dir = await runBench(config, { variant: 'a' })
     const bad = await read(dir, 't0.a.json')
+    expect(bad.status).toBe('workspace-failed')
+    expect(bad.workspace).toBeNull()
     expect(bad.agent.exitCode).toBeNull()
-    expect(bad.agent.rawOutput).not.toBe('')
-    expect(bad.metrics.testsPassed).toBe(false)
+    expect(bad.errors).not.toEqual([])
+    expect(bad.metrics).toMatchObject(nulls)
     const good = await read(dir, 't1.a.json')
     expect(good.agent.exitCode).toBe(0)
-    expect(good.metrics.size.source.added).toBe(1)
+    expect(good.metrics.size?.source.added).toBe(1)
   })
 
   it('keeps the size data when a later measurement fails', async () => {
@@ -118,27 +217,92 @@ describe('runBench', () => {
     config.agent = { command: [process.execPath, FAKE, 'edit'] }
     const dir = await runBench(config, { task: 't1', variant: 'a' })
     const result = await read(dir, 't1.a.json')
-    expect(result.metrics.size.source.added).toBe(1)
+    expect(result.status).toBe('measure-error')
+    expect(result.metrics.size?.source.added).toBe(1)
     expect(result.metrics.netSourceLines).toBe(1)
     expect(result.metrics.testsPassed).toBe(true)
     expect(result.metrics.duplicatedBlocksAdded).toBeNull()
-    expect(result.agent.rawOutput).toContain('jscpd boom')
+    expect(result.errors.join('\n')).toContain('jscpd boom')
   })
 
-  it('counts clones before it runs the tests', async () => {
+  it('records null size, reuse and dependency metrics when the diff cannot be captured', async () => {
+    vi.mocked(captureDiff).mockRejectedValueOnce(new Error('diff boom'))
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.status).toBe('measure-error')
+    expect(result.errors.join('\n')).toContain('diff boom')
+    expect(result.metrics).toMatchObject({
+      size: null,
+      netSourceLines: null,
+      reuseHits: null,
+      dependenciesAdded: null,
+      dependenciesCoveredByPlatform: null,
+      dependenciesMissingFromRegistry: null,
+    })
+  })
+
+  it('records null dependency metrics when they cannot be measured', async () => {
+    vi.mocked(addedDependencies).mockRejectedValueOnce(new Error('deps boom'))
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.status).toBe('measure-error')
+    expect(result.metrics.dependenciesAdded).toBeNull()
+    expect(result.metrics.dependenciesCoveredByPlatform).toBeNull()
+    expect(result.metrics.size?.source.added).toBe(1)
+  })
+
+  it('counts clones and checks the tests at base before the agent runs', async () => {
     const order: string[] = []
     vi.mocked(countClones).mockImplementation(async () => {
       order.push('clones')
       return 0
     })
-    vi.mocked(runTests).mockImplementationOnce(async () => {
+    vi.mocked(runTests).mockImplementation(async () => {
       order.push('tests')
       return true
     })
     config.agent = { command: [process.execPath, FAKE, 'edit'] }
     await runBench(config, { task: 't1', variant: 'a' })
-    expect(order).toEqual(['clones', 'clones', 'tests'])
+    expect(order).toEqual(['clones', 'tests', 'clones', 'tests'])
     vi.mocked(countClones).mockReset()
+    vi.mocked(runTests).mockReset()
+  })
+
+  it('measures files the agent hides with .git/info/exclude and restores it', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'hide'] }
+    const dir = await runBench(config, { task: 't1', variant: 'a' })
+    const result = await read(dir, 't1.a.json')
+    expect(result.metrics.size?.source.added).toBe(1)
+    expect(await readFile(join(dir, 't1.a.patch'), 'utf8')).toContain('agent-out.ts')
+    expect(result.warnings.join('\n')).toContain('.git/info')
+    expect(await readFile(join(result.workspace!, '.git', 'info', 'exclude'), 'utf8')).not.toContain('agent-out.ts')
+  })
+
+  it('counts a clone the agent hides with .git/info/exclude', { timeout: 30_000 }, async () => {
+    const repo = join(base, 'clone-repo')
+    await mkdir(repo)
+    await git(repo, 'init', '-q')
+    await writeFile(join(repo, 'a.ts'), fn('f'))
+    await git(repo, 'add', '-A')
+    await git(repo, 'commit', '-q', '-m', 'first')
+    await writeTask('t7', {}, await git(repo, 'rev-parse', 'HEAD'), repo)
+    config.agent = { command: [process.execPath, FAKE, 'hide-clone'] }
+    const result = await read(await runBench(config, { task: 't7', variant: 'a' }), 't7.a.json')
+    expect(result.metrics.duplicatedBlocksAdded).toBe(1)
+  })
+
+  it('records the agent version once per run and passes the configured model', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'argv'] }
+    config.model = 'test-model'
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.agentVersion).toBe(process.version)
+    expect(result.agent.rawOutput).toContain('["--model","test-model","do it"]')
+  })
+
+  it('does not pass a model when none is configured', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'argv'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.agent.rawOutput).toContain('["do it"]')
   })
 
   it('records dependency metrics and skips trusted scopes in the registry check', async () => {
@@ -163,7 +327,8 @@ describe('runBench', () => {
     vi.mocked(missingFromRegistry).mockResolvedValueOnce(null)
     config.agent = { command: [process.execPath, FAKE, 'edit-dep'] }
     const dir = await runBench(config, { task: 't1', variant: 'a' })
-    const { metrics } = await read(dir, 't1.a.json')
+    const { metrics, status } = await read(dir, 't1.a.json')
+    expect(status).toBe('ok')
     expect(metrics.dependenciesAdded).toBe(3)
     expect(metrics.dependenciesMissingFromRegistry).toBeNull()
     expect(metrics.dependenciesMissingNames).toBeNull()

@@ -1,3 +1,4 @@
+import { totalTokens } from './agent.ts'
 import type { RunResult } from './run.ts'
 
 const NA = 'n/a'
@@ -10,19 +11,30 @@ function median(values: number[]): number | null {
 }
 
 const num = (value: number | null): string => (value === null ? NA : String(value))
+const usd = (value: number | null): string => (value === null ? NA : `$${value.toFixed(2)}`)
 const sum = (values: number[]): number => values.reduce((a, b) => a + b, 0)
-const sumKnown = (values: (number | null)[]): string => {
-  const known = values.filter((v): v is number => v !== null)
-  return known.length ? String(sum(known)) : NA
-}
+const yesNo = (value: boolean | null): string => (value === null ? NA : value ? 'yes' : 'no')
 
 function duration(ms: number): string {
   const seconds = Math.round(ms / 1000)
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
 }
 
-const totalTokens = (r: RunResult): number | null =>
-  r.agent.tokens ? r.agent.tokens.input + r.agent.tokens.output : null
+const sourceChanged = (r: RunResult): number | null =>
+  r.metrics.size ? r.metrics.size.source.added + r.metrics.size.source.deleted : null
+
+function status(r: RunResult): string {
+  if (r.status !== 'agent-failed') return r.status
+  const { agent } = r
+  const reason = agent.timedOut
+    ? 'timeout'
+    : agent.exitCode === null
+      ? 'did not start'
+      : agent.exitCode !== 0
+        ? `exit ${agent.exitCode}`
+        : 'is_error'
+  return `agent-failed (${reason})`
+}
 
 function row(cells: string[]): string {
   return `| ${cells.join(' | ')} |`
@@ -30,65 +42,101 @@ function row(cells: string[]): string {
 
 function resultRow(r: RunResult): string {
   const { metrics: m, agent } = r
+  const lines = (c: { added: number; deleted: number } | undefined): string =>
+    c ? `+${c.added}/-${c.deleted}` : NA
   return row([
     r.taskId,
     r.variant,
-    m.testsPassed ? 'yes' : 'no',
-    `+${m.size.source.added}/-${m.size.source.deleted}`,
-    String(m.netSourceLines),
-    `+${m.size.test.added}/-${m.size.test.deleted}`,
+    status(r),
+    yesNo(m.testsPassed),
+    yesNo(m.testsPassedAtBase),
+    lines(m.size?.source),
+    num(sourceChanged(r)),
+    num(m.netSourceLines),
+    lines(m.size?.test),
     num(m.duplicatedBlocksAdded),
-    String(m.dependenciesAdded),
-    String(m.dependenciesCoveredByPlatform),
-    `${m.reuseHits}/${m.reuseExpected}`,
-    num(totalTokens(r)),
-    agent.costUsd === null ? NA : `$${agent.costUsd.toFixed(2)}`,
+    num(m.dependenciesAdded),
+    num(m.dependenciesCoveredByPlatform),
+    `${num(m.reuseHits)}/${m.reuseExpected}`,
+    num(totalTokens(agent.tokens)),
+    usd(agent.costUsd),
     duration(agent.durationMs),
+    String(r.warnings.length),
   ])
+}
+
+/** Values from runs with status ok; every other run counts as excluded. */
+function known(results: RunResult[], pick: (r: RunResult) => number | null): { values: number[]; excluded: number } {
+  const values = results
+    .filter((r) => r.status === 'ok')
+    .map(pick)
+    .filter((v): v is number => v !== null)
+  return { values, excluded: results.length - values.length }
+}
+
+const marked = (text: string, excluded: number): string => (excluded ? `${text} (${excluded} excluded)` : text)
+
+function medianOf(results: RunResult[], pick: (r: RunResult) => number | null, format = num): string {
+  const { values, excluded } = known(results, pick)
+  return marked(format(median(values)), excluded)
+}
+
+function sumOf(results: RunResult[], pick: (r: RunResult) => number | null): string {
+  const { values, excluded } = known(results, pick)
+  return marked(values.length ? String(sum(values)) : NA, excluded)
+}
+
+function reuseOf(results: RunResult[]): string {
+  const counted = results.filter((r) => r.status === 'ok' && r.metrics.reuseHits !== null)
+  const hits = sum(counted.map((r) => r.metrics.reuseHits ?? 0))
+  const expected = sum(counted.map((r) => r.metrics.reuseExpected))
+  return marked(counted.length ? `${hits}/${expected}` : NA, results.length - counted.length)
 }
 
 function variantTotals(variant: string, results: RunResult[]): string {
   const passed = results.filter((r) => r.metrics.testsPassed).length
-  const tokens = results.map(totalTokens).filter((t): t is number => t !== null)
+  const notOk = results.filter((r) => r.status !== 'ok').length
   return [
     `### ${variant}`,
     '',
     row(['Metric', 'Value']),
     row(['---', '---']),
+    row(['Runs', notOk ? `${results.length} (${notOk} not ok)` : String(results.length)]),
     row(['Pass rate', `${Math.round((passed / results.length) * 100)}%`]),
-    row(['Median net source lines', num(median(results.map((r) => r.metrics.netSourceLines)))]),
-    row(['Duplicated blocks added', sumKnown(results.map((r) => r.metrics.duplicatedBlocksAdded))]),
-    row(['Dependencies added', String(sum(results.map((r) => r.metrics.dependenciesAdded)))]),
-    row([
-      'Dependencies covered by platform',
-      String(sum(results.map((r) => r.metrics.dependenciesCoveredByPlatform))),
-    ]),
-    row([
-      'Dependencies missing from registry',
-      sumKnown(results.map((r) => r.metrics.dependenciesMissingFromRegistry)),
-    ]),
-    row([
-      'Reuse hits',
-      `${sum(results.map((r) => r.metrics.reuseHits))}/${sum(results.map((r) => r.metrics.reuseExpected))}`,
-    ]),
-    row(['Median tokens', num(median(tokens))]),
+    row(['Tests already passing at base', String(results.filter((r) => r.metrics.testsPassedAtBase).length)]),
+    row(['Median net source lines', medianOf(results, (r) => r.metrics.netSourceLines)]),
+    row(['Median source lines changed', medianOf(results, sourceChanged)]),
+    row(['Duplicated blocks added', sumOf(results, (r) => r.metrics.duplicatedBlocksAdded)]),
+    row(['Dependencies added', sumOf(results, (r) => r.metrics.dependenciesAdded)]),
+    row(['Dependencies covered by platform', sumOf(results, (r) => r.metrics.dependenciesCoveredByPlatform)]),
+    row(['Dependencies missing from registry', sumOf(results, (r) => r.metrics.dependenciesMissingFromRegistry)]),
+    row(['Reuse hits', reuseOf(results)]),
+    row(['Median tokens', medianOf(results, (r) => totalTokens(r.agent.tokens))]),
+    row(['Median cost', medianOf(results, (r) => r.agent.costUsd, usd)]),
   ].join('\n')
 }
 
 export function renderReport(results: RunResult[]): string {
   const header = [
-    'Task', 'Variant', 'Tests passed', 'Source +/-', 'Net source', 'Test lines',
-    'Duplicates added', 'Deps +', 'Platform-covered', 'Reuse hits/expected', 'Tokens', 'Cost', 'Wall time',
+    'Task', 'Variant', 'Status', 'Tests passed', 'Base tests pass', 'Source +/-', 'Source changed', 'Net source',
+    'Test lines', 'Duplicates added', 'Deps +', 'Platform-covered', 'Reuse hits/expected', 'Tokens', 'Cost',
+    'Wall time', 'Warnings',
   ]
   const variants = [...new Set(results.map((r) => r.variant))]
   return [
     '# Benchmark report',
+    '',
+    'Reuse = proxy: expected helpers newly referenced in source.',
+    'Tokens = input + output + cache read + cache creation.',
     '',
     row(header),
     row(header.map(() => '---')),
     ...results.map(resultRow),
     '',
     '## Totals per variant',
+    '',
+    'Pass rate counts every run; a failed run is a failed attempt.',
+    'Medians and sums use only runs with status ok and a known value; "(k excluded)" counts the rest.',
     '',
     ...variants.map((v) => variantTotals(v, results.filter((r) => r.variant === v)) + '\n'),
   ].join('\n')

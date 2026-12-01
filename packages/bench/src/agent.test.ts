@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { runAgent } from './agent.ts'
+import { runAgent, totalTokens } from './agent.ts'
 
 const FAKE = fileURLToPath(new URL('../test-fixtures/fake-agent.mjs', import.meta.url))
 const cwd = process.cwd()
@@ -31,19 +31,41 @@ afterEach(async () => {
 })
 
 describe('runAgent', () => {
-  it('parses tokens and cost from Claude JSON output', async () => {
+  it('parses usage, cost and result fields from Claude JSON output', async () => {
     const run = await runAgent(fake('json'), 'do it', cwd, 10_000)
     expect(run.exitCode).toBe(0)
     expect(run.timedOut).toBe(false)
-    expect(run.tokens).toEqual({ input: 120, output: 45 })
+    expect(run.tokens).toEqual({ input: 120, output: 45, cacheRead: 1000, cacheCreation: 200 })
     expect(run.costUsd).toBe(0.01)
+    expect(run.isError).toBe(false)
+    expect(run.subtype).toBe('success')
+    expect(run.numTurns).toBe(4)
+    expect(run.modelUsage).toEqual({ 'claude-test-model': { inputTokens: 120, outputTokens: 45 } })
     expect(run.rawOutput).toContain('starting')
+  })
+
+  it('records is_error and defaults missing cache counts to 0', async () => {
+    const run = await runAgent(fake('json-error'), 'do it', cwd, 10_000)
+    expect(run.isError).toBe(true)
+    expect(run.subtype).toBe('error_max_turns')
+    expect(run.numTurns).toBe(9)
+    expect(run.tokens).toEqual({ input: 1, output: 2, cacheRead: 0, cacheCreation: 0 })
+    expect(run.costUsd).toBeNull()
+    expect(run.modelUsage).toBeNull()
+  })
+
+  it('sums all four token counts', () => {
+    expect(totalTokens({ input: 1, output: 2, cacheRead: 30, cacheCreation: 400 })).toBe(433)
+    expect(totalTokens(null)).toBeNull()
   })
 
   it('returns null tokens for non-JSON output', async () => {
     const run = await runAgent(fake('text'), 'do it', cwd, 10_000)
     expect(run.tokens).toBeNull()
     expect(run.costUsd).toBeNull()
+    expect(run.isError).toBeNull()
+    expect(run.subtype).toBeNull()
+    expect(run.numTurns).toBeNull()
     expect(run.rawOutput).toContain('plain text')
   })
 

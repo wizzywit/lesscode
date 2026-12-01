@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { BenchTask } from './task.ts'
-import { captureDiff, prepareWorkspace } from './workspace.ts'
+import { captureDiff, guardGitInfo, prepareWorkspace, repoName, snapshotTree } from './workspace.ts'
 
 const run = promisify(execFile)
 const GIT = [
@@ -50,27 +50,32 @@ afterEach(async () => {
 
 describe('prepareWorkspace', () => {
   it('checks out the pinned commit', async () => {
-    const dir = await prepareWorkspace(task, 'base', root)
+    const dir = await prepareWorkspace(task, root)
     expect(await git(dir, 'rev-parse', 'HEAD')).toBe(task.commit)
   })
 
+  it('clones into ws-<random>/<repo name>', async () => {
+    const dir = await prepareWorkspace(task, root)
+    expect(dir).toMatch(new RegExp(`^${root}/ws-[^/]+/source$`))
+  })
+
   it('never reuses a directory', async () => {
-    const a = await prepareWorkspace(task, 'base', root)
-    const b = await prepareWorkspace(task, 'base', root)
+    const a = await prepareWorkspace(task, root)
+    const b = await prepareWorkspace(task, root)
     expect(a).not.toBe(b)
   })
 })
 
 describe('captureDiff', () => {
   it('counts untracked new files', async () => {
-    const dir = await prepareWorkspace(task, 'base', root)
+    const dir = await prepareWorkspace(task, root)
     await writeFile(join(dir, 'new.ts'), 'a\nb\nc\n')
     const { numstat } = await captureDiff(dir, task.commit)
     expect(numstat).toContain('3\t0\tnew.ts')
   })
 
   it('counts changes the agent committed', async () => {
-    const dir = await prepareWorkspace(task, 'base', root)
+    const dir = await prepareWorkspace(task, root)
     await writeFile(join(dir, 'done.ts'), 'x\ny\n')
     await git(dir, 'add', '-A')
     await git(dir, 'commit', '-q', '-m', 'agent')
@@ -89,7 +94,7 @@ describe('git isolation', () => {
       `[color]\n\tui = always\n[core]\n\texcludesFile = ${ignore}\n\tquotePath = true\n[diff]\n\tnoprefix = true\n`,
     )
     process.env.GIT_CONFIG_GLOBAL = globalConfig
-    const dir = await prepareWorkspace(task, 'base', root)
+    const dir = await prepareWorkspace(task, root)
     await writeFile(join(dir, 'new.ts'), 'a\nb\nc\n')
     const { numstat, patch } = await captureDiff(dir, task.commit)
     expect(numstat).toContain('3\t0\tnew.ts')
@@ -98,7 +103,7 @@ describe('git isolation', () => {
   })
 
   it('ignores diff and exclude settings the workspace config sets', async () => {
-    const dir = await prepareWorkspace(task, 'base', root)
+    const dir = await prepareWorkspace(task, root)
     const ignore = join(dir, '..', 'local-ignore')
     await writeFile(ignore, 'new.ts\n')
     await git(dir, 'config', 'core.excludesFile', ignore)
@@ -114,10 +119,62 @@ describe('git isolation', () => {
   })
 
   it('does not quote non-ASCII paths', async () => {
-    const dir = await prepareWorkspace(task, 'base', root)
+    const dir = await prepareWorkspace(task, root)
     await writeFile(join(dir, 'grüße.ts'), 'x\n')
     const { numstat, patch } = await captureDiff(dir, task.commit)
     expect(numstat).toContain('1\t0\tgrüße.ts')
     expect(patch).toContain('+++ b/grüße.ts')
+  })
+})
+
+describe('repoName', () => {
+  it.each([
+    ['https://example.com/org/odudu.git', 'odudu'],
+    ['git@github.com:org/odudu.git', 'odudu'],
+    ['/abs/path/to/repo/', 'repo'],
+    ['/', 'repo'],
+  ])('names %s %s', (repo, name) => {
+    expect(repoName(repo)).toBe(name)
+  })
+})
+
+describe('snapshotTree', () => {
+  it('diffs only what changes after the snapshot and leaves the index at HEAD', async () => {
+    const dir = await prepareWorkspace(task, root)
+    await writeFile(join(dir, 'setup-output.ts'), 'generated\n')
+    const tree = await snapshotTree(dir)
+    expect(await git(dir, 'status', '--porcelain')).toBe('?? setup-output.ts')
+    await writeFile(join(dir, 'new.ts'), 'a\n')
+    const { numstat } = await captureDiff(dir, tree)
+    expect(numstat.trim()).toBe('1\t0\tnew.ts')
+  })
+})
+
+describe('guardGitInfo', () => {
+  it('restores .git/info and reports the change', async () => {
+    const dir = await prepareWorkspace(task, root)
+    const exclude = join(dir, '.git', 'info', 'exclude')
+    const original = await readFile(exclude, 'utf8')
+    const restore = await guardGitInfo(dir)
+    await appendFile(exclude, 'new.ts\n')
+    await writeFile(join(dir, '.git', 'info', 'attributes'), '*.ts -diff\n')
+    expect(await restore()).toBe(true)
+    expect(await readFile(exclude, 'utf8')).toBe(original)
+    await expect(readFile(join(dir, '.git', 'info', 'attributes'))).rejects.toThrow()
+  })
+
+  it('reports no change when .git/info is untouched', async () => {
+    const dir = await prepareWorkspace(task, root)
+    const restore = await guardGitInfo(dir)
+    expect(await restore()).toBe(false)
+  })
+
+  it('recreates a deleted .git/info', async () => {
+    const dir = await prepareWorkspace(task, root)
+    const restore = await guardGitInfo(dir)
+    await rm(join(dir, '.git', 'info'), { recursive: true })
+    await mkdir(join(dir, '.git', 'info', 'nested'), { recursive: true })
+    expect(await restore()).toBe(true)
+    expect(await readFile(join(dir, '.git', 'info', 'exclude'), 'utf8')).toContain('git ls-files')
   })
 })

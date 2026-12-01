@@ -1,90 +1,165 @@
 import { describe, expect, it } from 'vitest'
+import type { TokenUsage } from './agent.ts'
 import { renderReport } from './report.ts'
-import type { RunResult } from './run.ts'
+import type { RunResult, RunStatus } from './run.ts'
 
 const line = (added: number, deleted: number) => ({ added, deleted })
 function result(over: {
   task?: string
   variant?: string
+  status?: RunStatus
   passed?: boolean
-  net?: number
+  base?: boolean | null
+  added?: number
+  deleted?: number
   dup?: number | null
-  deps?: number
-  covered?: number
+  deps?: number | null
+  covered?: number | null
   missing?: number | null
-  hits?: number
-  tokens?: { input: number; output: number } | null
+  hits?: number | null
+  tokens?: TokenUsage | null
   cost?: number | null
+  exitCode?: number | null
+  timedOut?: boolean
+  isError?: boolean | null
+  measured?: boolean
+  warnings?: string[]
 }): RunResult {
+  const added = over.added ?? 10
+  const deleted = over.deleted ?? 0
+  const measured = over.measured ?? true
   return {
     taskId: over.task ?? 't',
     variant: over.variant ?? 'baseline',
     startedAt: '2026-12-01T00:00:00.000Z',
+    status: over.status ?? 'ok',
+    workspace: '/tmp/pcb-ws/ws-x/repo',
+    agentVersion: '1.0.0',
     agent: {
-      exitCode: 0,
-      timedOut: false,
+      exitCode: over.exitCode === undefined ? 0 : over.exitCode,
+      timedOut: over.timedOut ?? false,
       durationMs: 90_000,
-      tokens: over.tokens === undefined ? { input: 100, output: 50 } : over.tokens,
+      tokens: over.tokens === undefined ? { input: 100, output: 50, cacheRead: 0, cacheCreation: 0 } : over.tokens,
       costUsd: over.cost === undefined ? 0.5 : over.cost,
+      isError: over.isError === undefined ? false : over.isError,
+      subtype: 'success',
+      numTurns: 3,
+      modelUsage: null,
       rawOutput: '',
     },
     metrics: {
       testsPassed: over.passed ?? true,
-      size: { source: line(over.net ?? 10, 0), test: line(4, 0), excluded: line(0, 0), pureDeletion: false },
-      netSourceLines: over.net ?? 10,
+      testCommandPassed: over.passed ?? true,
+      testsPassedAtBase: over.base === undefined ? false : over.base,
+      size: measured
+        ? { source: line(added, deleted), test: line(4, 0), excluded: line(0, 0), pureDeletion: false }
+        : null,
+      netSourceLines: measured ? added - deleted : null,
       duplicatedBlocksAdded: over.dup === undefined ? 0 : over.dup,
-      dependenciesAdded: over.deps ?? 0,
-      dependenciesCoveredByPlatform: over.covered ?? 0,
+      dependenciesAdded: over.deps === undefined ? 0 : over.deps,
+      dependenciesCoveredByPlatform: over.covered === undefined ? 0 : over.covered,
       dependenciesMissingFromRegistry: over.missing === undefined ? 0 : over.missing,
       dependenciesMissingNames: over.missing ? ['x'] : null,
       dependenciesFailingVetting: null,
-      reuseHits: over.hits ?? 1,
+      reuseHits: over.hits === undefined ? 1 : over.hits,
       reuseExpected: 2,
       prCount: 1,
     },
+    warnings: over.warnings ?? [],
+    errors: [],
   }
 }
 
+const failed = (over: Parameters<typeof result>[0] = {}): RunResult =>
+  result({ status: 'agent-failed', passed: false, exitCode: 1, ...over })
+
 describe('renderReport', () => {
-  it('shows the per-variant pass rate', () => {
-    const md = renderReport([result({ task: 'a', passed: true }), result({ task: 'b', passed: false })])
-    expect(md).toContain('50%')
+  it('shows the per-variant pass rate over all runs with a footnote', () => {
+    const md = renderReport([result({ task: 'a', passed: true }), failed({ task: 'b' })])
+    expect(md).toMatch(/Pass rate \| 50% \|/)
+    expect(md).toContain('Pass rate counts every run')
   })
 
-  it('has a row per task and variant with reuse and cost', () => {
+  it('has a row per task and variant with status, reuse and cost', () => {
     const md = renderReport([result({ task: 'a' }), result({ task: 'a', variant: 'v2' })])
-    expect(md).toContain('| a | baseline | yes |')
-    expect(md).toContain('| a | v2 | yes |')
+    expect(md).toContain('| a | baseline | ok | yes |')
+    expect(md).toContain('| a | v2 | ok | yes |')
     expect(md).toContain('1/2')
     expect(md).toContain('$0.50')
     expect(md).toContain('1m 30s')
   })
 
+  it('folds timeout, exit code and is_error into the status column', () => {
+    const md = renderReport([
+      failed({ task: 'a', exitCode: null, timedOut: true }),
+      failed({ task: 'b', exitCode: 3 }),
+      failed({ task: 'c', exitCode: 0, isError: true }),
+      failed({ task: 'd', exitCode: null }),
+      result({ task: 'e', status: 'setup-failed', passed: false, measured: false }),
+    ])
+    expect(md).toContain('| a | baseline | agent-failed (timeout) |')
+    expect(md).toContain('| b | baseline | agent-failed (exit 3) |')
+    expect(md).toContain('| c | baseline | agent-failed (is_error) |')
+    expect(md).toContain('| d | baseline | agent-failed (did not start) |')
+    expect(md).toContain('| e | baseline | setup-failed |')
+  })
+
+  it('marks tasks whose tests already pass at base', () => {
+    const md = renderReport([result({ task: 'a', base: true }), result({ task: 'b', base: null })])
+    expect(md).toMatch(/\| a \| baseline \| ok \| yes \| yes \|/)
+    expect(md).toMatch(/\| b \| baseline \| ok \| yes \| n\/a \|/)
+    expect(md).toMatch(/Tests already passing at base \| 1 \|/)
+  })
+
+  it('shows source size as additions plus deletions per row and per variant', () => {
+    const md = renderReport([result({ added: 3, deleted: 2 }), result({ added: 7, deleted: 0 })])
+    expect(md).toContain('| +3/-2 | 5 | 1 |')
+    expect(md).toMatch(/Median source lines changed \| 6 \|/)
+  })
+
+  it('excludes non-ok runs from medians and sums and says how many', () => {
+    const md = renderReport([
+      result({ added: 10, dup: 1, hits: 1 }),
+      result({ added: 20, dup: 2, hits: 0 }),
+      failed({ added: 1000, dup: 50, hits: 2 }),
+    ])
+    expect(md).toMatch(/Median net source lines \| 15 \(1 excluded\) \|/)
+    expect(md).toMatch(/Duplicated blocks added \| 3 \(1 excluded\) \|/)
+    expect(md).toMatch(/Reuse hits \| 1\/4 \(1 excluded\) \|/)
+    expect(md).toMatch(/Runs \| 3 \(1 not ok\) \|/)
+  })
+
   it('uses the average of the two middle values for an even median', () => {
-    const md = renderReport([result({ net: 10 }), result({ net: 20 }), result({ net: 100 }), result({ net: 40 })])
+    const md = renderReport([result({ added: 10 }), result({ added: 20 }), result({ added: 100 }), result({ added: 40 })])
     expect(md).toMatch(/Median net source lines \| 30 \|/)
   })
 
   it('shows n/a for missing tokens and cost', () => {
     const md = renderReport([result({ tokens: null, cost: null })])
-    expect(md).toContain('n/a')
-    expect(md).toMatch(/Median tokens \| n\/a \|/)
+    expect(md).toMatch(/Median tokens \| n\/a \(1 excluded\) \|/)
+    expect(md).toMatch(/Median cost \| n\/a \(1 excluded\) \|/)
   })
 
-  it('sums duplicates and reuse per variant', () => {
-    const md = renderReport([result({ dup: 2, hits: 1 }), result({ dup: 3, hits: 2 })])
-    expect(md).toMatch(/Duplicated blocks added \| 5 \|/)
-    expect(md).toMatch(/Reuse hits \| 3\/4 \|/)
+  it('counts cache tokens in the token total and shows the median cost', () => {
+    const md = renderReport([result({ tokens: { input: 100, output: 50, cacheRead: 1000, cacheCreation: 200 }, cost: 0.25 })])
+    expect(md).toContain('| 1350 | $0.25 |')
+    expect(md).toMatch(/Median tokens \| 1350 \|/)
+    expect(md).toMatch(/Median cost \| \$0.25 \|/)
   })
 
-  it('shows n/a for a failed clone count and skips it in the sum', () => {
+  it('shows n/a for a run that was not measured', () => {
+    const md = renderReport([result({ task: 'a', status: 'workspace-failed', passed: false, measured: false, dup: null, deps: null, covered: null, missing: null, hits: null })])
+    expect(md).toMatch(/\| a \| baseline \| workspace-failed \| no \| no \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a\/2 \|/)
+    expect(md).toMatch(/Median net source lines \| n\/a \(1 excluded\) \|/)
+  })
+
+  it('shows n/a for a failed clone count and marks the partial sum', () => {
     const md = renderReport([result({ task: 'a', dup: null }), result({ task: 'b', dup: 3 })])
-    expect(md).toMatch(/\| a \| baseline \|.*\| n\/a \|/)
-    expect(md).toMatch(/Duplicated blocks added \| 3 \|/)
+    expect(md).toMatch(/Duplicated blocks added \| 3 \(1 excluded\) \|/)
   })
 
   it('shows n/a when no clone count succeeded', () => {
-    expect(renderReport([result({ dup: null })])).toMatch(/Duplicated blocks added \| n\/a \|/)
+    expect(renderReport([result({ dup: null })])).toMatch(/Duplicated blocks added \| n\/a \(1 excluded\) \|/)
   })
 
   it('has dependency columns and per-variant sums', () => {
@@ -96,6 +171,12 @@ describe('renderReport', () => {
     expect(md).toContain('Platform-covered')
     expect(md).toMatch(/Dependencies added \| 5 \|/)
     expect(md).toMatch(/Dependencies covered by platform \| 1 \|/)
-    expect(md).toMatch(/Dependencies missing from registry \| 1 \|/)
+    expect(md).toMatch(/Dependencies missing from registry \| 1 \(1 excluded\) \|/)
+  })
+
+  it('counts warnings per row and notes that reuse is a proxy', () => {
+    const md = renderReport([result({ warnings: ['changed .gitignore', 'added jscpd:ignore in a.ts'] })])
+    expect(md).toMatch(/\| 2 \|$/m)
+    expect(md).toContain('Reuse = proxy: expected helpers newly referenced in source.')
   })
 })

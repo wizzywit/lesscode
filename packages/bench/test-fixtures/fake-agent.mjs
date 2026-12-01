@@ -1,10 +1,28 @@
 import { spawn } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 const [mode] = process.argv.slice(2)
 
 if (mode === 'json') {
   console.log('starting')
-  console.log('{"usage":{"input_tokens":120,"output_tokens":45},"total_cost_usd":0.01}')
+  console.log(JSON.stringify({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    num_turns: 4,
+    total_cost_usd: 0.01,
+    usage: { input_tokens: 120, output_tokens: 45, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200 },
+    modelUsage: { 'claude-test-model': { inputTokens: 120, outputTokens: 45 } },
+  }))
+} else if (mode === 'json-error') {
+  console.log('{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":9,"usage":{"input_tokens":1,"output_tokens":2}}')
+} else if (mode === 'hide') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  appendFileSync('.git/info/exclude', 'agent-out.ts\n')
+} else if (mode === 'hide-clone') {
+  writeFileSync('b.ts', readFileSync('a.ts'))
+  appendFileSync('.git/info/exclude', 'b.ts\n')
+} else if (mode === 'argv') {
+  console.log(JSON.stringify(process.argv.slice(3)))
 } else if (mode === 'text') {
   console.log('plain text, no json')
 } else if (mode === 'badjson') {

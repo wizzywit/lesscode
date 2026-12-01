@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
-import { countClones, reuseHits, runTests } from './metrics.ts'
+import { countClones, diffWarnings, reuseHits, runTests } from './metrics.ts'
 
 const dirs: string[] = []
 const tmp = async (): Promise<string> => {
@@ -22,41 +22,108 @@ const expected = [
   { symbol: 'slugify', from: 'src/s.ts' },
 ]
 
+const file = (path: string, lines: string[]): string =>
+  [
+    `diff --git a/${path} b/${path}`,
+    `--- a/${path}`,
+    `+++ b/${path}`,
+    `@@ -1,${lines.length} +1,${lines.length} @@`,
+    ...lines,
+  ].join('\n')
+
 describe('reuseHits', () => {
-  it('counts a symbol only on added lines', () => {
-    const patch = [
-      '+++ b/src/x.ts',
-      "+import { formatDate } from './date'",
-      '-old formatDate',
-    ].join('\n')
+  it('counts a genuine new call in source', () => {
+    const patch = file('src/x.ts', ["+import { formatDate } from './date'", '+const s = formatDate(d)'])
     expect(reuseHits(patch, expected)).toBe(1)
   })
 
+  it('does not count a touched import line', () => {
+    const patch = file('src/x.ts', [
+      "-import { formatDate } from './date'",
+      "+import { formatDate, parseDate } from './date'",
+    ])
+    expect(reuseHits(patch, expected)).toBe(0)
+  })
+
+  it('does not count an own reimplementation with the expected name', () => {
+    const reuse = [{ symbol: 'bytesText', from: 'src/bytes.ts' }]
+    const patch = [
+      file('src/util.ts', ['+export function bytesText(n: number) {', '+  return `${n} B`', '+}']),
+      file('src/view.ts', ['+const label = bytesText(size)']),
+    ].join('\n')
+    expect(reuseHits(patch, reuse)).toBe(0)
+  })
+
+  it.each([
+    'function slugify(s) {',
+    'const slugify = (s) => s',
+    'class slugify {',
+    'export function slugify(s) {',
+    'export const slugify = (s) => s',
+  ])('does not count the definition line %s', (line) => {
+    expect(reuseHits(file('src/x.ts', [`+${line}`]), expected)).toBe(0)
+  })
+
+  it('does not count a usage only in a test file', () => {
+    expect(reuseHits(file('src/x.test.ts', ['+expect(formatDate(d)).toBe(x)']), expected)).toBe(0)
+  })
+
+  it('does not count a usage only in an excluded file', () => {
+    expect(reuseHits(file('src/generated/x.ts', ['+formatDate(d)']), expected)).toBe(0)
+  })
+
+  it('does not count a usage that only moved', () => {
+    const patch = [file('src/a.ts', ['-formatDate(d)']), file('src/b.ts', ['+formatDate(d)'])].join('\n')
+    expect(reuseHits(patch, expected)).toBe(0)
+  })
+
   it('matches whole identifiers', () => {
-    expect(reuseHits('+const x = formatDateTime(d)', expected)).toBe(0)
-    expect(reuseHits('+const x = $formatDate(d)', expected)).toBe(0)
+    expect(reuseHits(file('src/x.ts', ['+const x = formatDateTime(d)']), expected)).toBe(0)
+    expect(reuseHits(file('src/x.ts', ['+const x = $formatDate(d)']), expected)).toBe(0)
   })
 
   it('counts each symbol at most once', () => {
-    expect(reuseHits('+formatDate(a)\n+formatDate(b)', expected)).toBe(1)
+    expect(reuseHits(file('src/x.ts', ['+formatDate(a)', '+formatDate(b)']), expected)).toBe(1)
   })
 
-  it('ignores the +++ file header', () => {
-    expect(reuseHits('+++ b/slugify.ts', expected)).toBe(0)
+  it('ignores the file headers', () => {
+    expect(reuseHits(file('src/slugify.ts', [' context']), expected)).toBe(0)
   })
 
   it('counts a hit through an alternative', () => {
     const withAlt = [{ symbol: 'formatDate', from: 'x', alternatives: ['fmtDate'] }]
-    expect(reuseHits('+fmtDate(d)', withAlt)).toBe(1)
+    expect(reuseHits(file('src/x.ts', ['+fmtDate(d)']), withAlt)).toBe(1)
   })
 
   it('counts an entry once when symbol and alternative both appear', () => {
     const withAlt = [{ symbol: 'formatDate', from: 'x', alternatives: ['fmtDate'] }]
-    expect(reuseHits('+formatDate(a)\n+fmtDate(b)', withAlt)).toBe(1)
+    expect(reuseHits(file('src/x.ts', ['+formatDate(a)', '+fmtDate(b)']), withAlt)).toBe(1)
   })
 
   it('escapes regex characters in symbols', () => {
-    expect(reuseHits('+a$b(1)', [{ symbol: 'a$b', from: 'x' }])).toBe(1)
+    expect(reuseHits(file('src/x.ts', ['+a$b(1)']), [{ symbol: 'a$b', from: 'x' }])).toBe(1)
+  })
+})
+
+describe('diffWarnings', () => {
+  it('is empty for an ordinary change', () => {
+    expect(diffWarnings(file('src/x.ts', ['+const a = 1']))).toEqual([])
+  })
+
+  it.each(['.gitignore', 'pkg/.gitignore', '.gitattributes'])('warns when %s changes', (path) => {
+    expect(diffWarnings(file(path, ['+dist/']))).toEqual([`changed ${path}`])
+  })
+
+  it.each(['vitest.config.ts', 'pkg/jest.config.js', 'tsconfig.json', 'tsconfig.build.json'])(
+    'warns when test config %s changes',
+    (path) => {
+      expect(diffWarnings(file(path, ['+{}']))).toEqual([`changed test config ${path}`])
+    },
+  )
+
+  it('warns about jscpd:ignore on added lines only', () => {
+    expect(diffWarnings(file('src/x.ts', ['+// jscpd:ignore-start']))).toEqual(['added jscpd:ignore in src/x.ts'])
+    expect(diffWarnings(file('src/x.ts', ['-// jscpd:ignore-start']))).toEqual([])
   })
 })
 

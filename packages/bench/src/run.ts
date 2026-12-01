@@ -2,73 +2,81 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { countNumstat } from '@parsimony/core'
-import { failure, sh, succeeded } from './exec.ts'
-import { type AgentConfig, type AgentRun, runAgent } from './agent.ts'
+import { type AgentConfig, type AgentRun, NO_RESULT, runAgent } from './agent.ts'
+import type { BenchConfig, Variant } from './config.ts'
 import { addedDependencies, missingFromRegistry, platformCovered, registryName, trustedScopes } from './deps.ts'
-import { countClones, reuseHits, type RunMetrics, runTests } from './metrics.ts'
+import { exec, failure, sh, succeeded } from './exec.ts'
+import { countClones, diffWarnings, reuseHits, type RunMetrics, runTests } from './metrics.ts'
 import { type BenchTask, loadTasks } from './task.ts'
-import { captureDiff, prepareWorkspace } from './workspace.ts'
+import { captureDiff, guardGitInfo, prepareWorkspace, snapshotTree } from './workspace.ts'
+
+export type { BenchConfig, Variant } from './config.ts'
 
 const SETUP_TIMEOUT_MS = 600000
+const VERSION_TIMEOUT_MS = 30000
 
-export interface Variant {
-  name: string
-  setup?: string
-}
-
-export interface BenchConfig {
-  tasksDir: string
-  resultsDir: string
-  agent: AgentConfig
-  variants: Variant[]
-}
+/**
+ * `agent-failed`: the agent could not start, exited non-zero, timed out or reported an error.
+ * `measure-error`: the agent finished but a measurement failed; see `errors`.
+ */
+export type RunStatus = 'ok' | 'workspace-failed' | 'setup-failed' | 'agent-failed' | 'measure-error'
 
 export interface RunResult {
   taskId: string
   variant: string
   startedAt: string
+  status: RunStatus
+  workspace: string | null
+  agentVersion: string | null
   agent: AgentRun
   metrics: RunMetrics
+  /** Changes that can hide work from the metrics or change what the tests check. */
+  warnings: string[]
+  /** Errors from the harness itself: workspace, setup and measurement failures. */
+  errors: string[]
 }
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 const emptyMetrics = (task: BenchTask): RunMetrics => ({
   testsPassed: false,
-  size: countNumstat(''),
-  netSourceLines: 0,
-  duplicatedBlocksAdded: 0,
-  reuseHits: 0,
+  testCommandPassed: null,
+  testsPassedAtBase: null,
+  size: null,
+  netSourceLines: null,
+  duplicatedBlocksAdded: null,
+  reuseHits: null,
   reuseExpected: task.expectedReuse.length,
   prCount: 1,
-  dependenciesAdded: 0,
-  dependenciesCoveredByPlatform: 0,
+  dependenciesAdded: null,
+  dependenciesCoveredByPlatform: null,
   dependenciesMissingFromRegistry: null,
   dependenciesMissingNames: null,
   dependenciesFailingVetting: null,
 })
 
-const failedAgent = (rawOutput: string): AgentRun => ({
-  exitCode: null,
-  timedOut: false,
-  durationMs: 0,
-  tokens: null,
-  costUsd: null,
-  rawOutput,
-})
+const notRun: AgentRun = { exitCode: null, timedOut: false, durationMs: 0, ...NO_RESULT, rawOutput: '' }
+
+export const agentFailed = (agent: AgentRun): boolean =>
+  agent.exitCode !== 0 || agent.timedOut || agent.isError === true
 
 async function runSetup(cmd: string, cwd: string): Promise<void> {
   const result = await sh(cmd, cwd, SETUP_TIMEOUT_MS)
   if (!succeeded(result)) throw new Error(failure(`setup "${cmd}"`, result))
 }
 
+async function agentVersion(command: string[]): Promise<string | null> {
+  const result = await exec(command[0], ['--version'], { timeoutMs: VERSION_TIMEOUT_MS })
+  return succeeded(result) ? result.stdout.trim() || null : null
+}
+
 async function dependencyMetrics(
   dir: string,
-  baseCommit: string,
+  base: string,
 ): Promise<Pick<RunMetrics, 'dependenciesAdded' | 'dependenciesCoveredByPlatform' | 'dependenciesMissingFromRegistry' | 'dependenciesMissingNames'>> {
-  const added = await addedDependencies(dir, baseCommit)
+  const added = await addedDependencies(dir, base)
   const names = [...new Set(added.map((d) => d.name))]
-  const scopes = await trustedScopes(dir, baseCommit)
+  const scopes = await trustedScopes(dir, base)
   const checkable = [
     ...new Set(added.map((d) => registryName(d.name, d.spec)).filter((n): n is string => n !== null)),
   ].filter((n) => !scopes.some((s) => n.startsWith(`${s}/`)))
@@ -81,54 +89,55 @@ async function dependencyMetrics(
   }
 }
 
-async function writeResult(
-  runDir: string,
-  result: RunResult,
-  patch: string,
-): Promise<void> {
+async function writeResult(runDir: string, result: RunResult, patch: string): Promise<void> {
   const stem = join(runDir, `${result.taskId}.${result.variant}`)
   await writeFile(`${stem}.json`, JSON.stringify(result, null, 2) + '\n')
   await writeFile(`${stem}.patch`, patch)
 }
 
-async function runOne(
-  config: BenchConfig,
-  task: BenchTask,
-  variant: Variant,
-  runDir: string,
-  workspaceRoot: string,
-): Promise<void> {
-  const startedAt = new Date().toISOString()
-  const base = { taskId: task.id, variant: variant.name, startedAt }
+interface RunContext {
+  agent: AgentConfig
+  agentVersion: string | null
+  runDir: string
+  workspaceRoot: string
+}
+
+async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promise<void> {
+  const result: RunResult = {
+    taskId: task.id,
+    variant: variant.name,
+    startedAt: new Date().toISOString(),
+    status: 'ok',
+    workspace: null,
+    agentVersion: ctx.agentVersion,
+    agent: notRun,
+    metrics: emptyMetrics(task),
+    warnings: [],
+    errors: [],
+  }
+  const stop = (status: RunStatus, err: unknown): Promise<void> => {
+    result.status = status
+    result.errors.push(message(err))
+    return writeResult(ctx.runDir, result, '')
+  }
+
   let dir: string
   try {
-    dir = await prepareWorkspace(task, variant.name, workspaceRoot)
+    dir = await prepareWorkspace(task, ctx.workspaceRoot)
   } catch (err) {
-    await writeResult(
-      runDir,
-      { ...base, agent: failedAgent(message(err)), metrics: emptyMetrics(task) },
-      '',
-    )
-    return
+    return stop('workspace-failed', err)
   }
+  result.workspace = dir
   console.error(`workspace ${task.id}.${variant.name}: ${dir}`)
 
   try {
     if (task.setup) await runSetup(task.setup, dir)
     if (variant.setup) await runSetup(variant.setup, dir)
   } catch (err) {
-    await writeResult(
-      runDir,
-      { ...base, agent: failedAgent(message(err)), metrics: emptyMetrics(task) },
-      '',
-    )
-    return
+    return stop('setup-failed', err)
   }
 
-  let agent = failedAgent('')
-  let metrics = emptyMetrics(task)
-  let patch = ''
-  const errors: string[] = []
+  const { metrics, errors } = result
   const attempt = async <T>(fn: () => Promise<T>): Promise<T | undefined> => {
     try {
       return await fn()
@@ -137,29 +146,37 @@ async function runOne(
       return undefined
     }
   }
+
   const clonesBefore = await attempt(() => countClones(dir))
-  const timeoutMs = task.timeoutMinutes * 60000
-  try {
-    agent = await runAgent(config.agent, task.prompt, dir, timeoutMs)
-    const diff = await captureDiff(dir, task.commit)
+  metrics.testsPassedAtBase = await runTests(task.test, dir)
+  const base = await attempt(() => snapshotTree(dir))
+  if (base === undefined) return stop('measure-error', 'could not record the workspace before the agent')
+  const restoreGitInfo = await guardGitInfo(dir)
+
+  result.agent = await runAgent(ctx.agent, task.prompt, dir, task.timeoutMinutes * 60000)
+
+  if (await restoreGitInfo()) result.warnings.push('changed .git/info (restored before measuring)')
+  let patch = ''
+  const diff = await attempt(() => captureDiff(dir, base))
+  if (diff) {
     patch = diff.patch
     const size = countNumstat(diff.numstat)
-    metrics = {
-      ...metrics,
-      size,
-      netSourceLines: size.source.added - size.source.deleted,
-      reuseHits: reuseHits(diff.patch, task.expectedReuse),
-    }
-    Object.assign(metrics, await attempt(() => dependencyMetrics(dir, task.commit)))
-    const clonesAfter = await attempt(() => countClones(dir))
-    metrics.duplicatedBlocksAdded =
-      clonesBefore === undefined || clonesAfter === undefined ? null : clonesAfter - clonesBefore
-    metrics.testsPassed = await runTests(task.test, dir)
-  } catch (err) {
-    errors.push(message(err))
+    metrics.size = size
+    metrics.netSourceLines = size.source.added - size.source.deleted
+    metrics.reuseHits = reuseHits(diff.patch, task.expectedReuse)
+    result.warnings.push(...diffWarnings(diff.patch))
+    Object.assign(metrics, await attempt(() => dependencyMetrics(dir, base)))
   }
-  if (errors.length) agent = { ...agent, rawOutput: `${agent.rawOutput}\n${errors.join('\n')}`.trim() }
-  await writeResult(runDir, { ...base, agent, metrics }, patch)
+  const clonesAfter = await attempt(() => countClones(dir))
+  if (clonesBefore !== undefined && clonesAfter !== undefined) {
+    metrics.duplicatedBlocksAdded = clonesAfter - clonesBefore
+  }
+  metrics.testCommandPassed = await runTests(task.test, dir)
+  metrics.testsPassed = !agentFailed(result.agent) && metrics.testCommandPassed
+
+  if (agentFailed(result.agent)) result.status = 'agent-failed'
+  else if (errors.length) result.status = 'measure-error'
+  await writeResult(ctx.runDir, result, patch)
 }
 
 export async function runBench(
@@ -171,10 +188,17 @@ export async function runBench(
   const runId = new Date().toISOString().replace(/[:.]/g, '-')
   const runDir = resolve(config.resultsDir, runId)
   await mkdir(runDir, { recursive: true })
-  const workspaceRoot = join(tmpdir(), 'parsimony-bench')
+  const workspaceRoot = join(tmpdir(), 'pcb-ws')
   await mkdir(workspaceRoot, { recursive: true })
+  const command = config.model ? [...config.agent.command, '--model', config.model] : config.agent.command
+  const ctx: RunContext = {
+    agent: { command },
+    agentVersion: await agentVersion(config.agent.command),
+    runDir,
+    workspaceRoot,
+  }
   for (const task of tasks) {
-    for (const variant of variants) await runOne(config, task, variant, runDir, workspaceRoot)
+    for (const variant of variants) await runOne(ctx, task, variant)
   }
   return runDir
 }

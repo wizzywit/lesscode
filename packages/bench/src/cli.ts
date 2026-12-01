@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { killAll } from './exec.ts'
 import { renderReport } from './report.ts'
-import { type BenchConfig, type RunResult, runBench } from './run.ts'
+import { parseBenchConfig } from './config.ts'
+import { type RunResult, runBench } from './run.ts'
 
 const USAGE = `Usage:
   bench run [--task <id>] [--variant <name>] [--config <path>]
@@ -27,7 +28,13 @@ async function main(argv: string[]): Promise<number> {
   const [command, runDir] = positionals
 
   if (command === 'run') {
-    const config = JSON.parse(await readFile(values.config, 'utf8')) as BenchConfig
+    let raw: unknown
+    try {
+      raw = JSON.parse(await readFile(values.config, 'utf8'))
+    } catch (err) {
+      throw new Error(`${values.config}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    const config = parseBenchConfig(raw, values.config)
     console.log(await runBench(config, { task: values.task, variant: values.variant }))
     return 0
   }

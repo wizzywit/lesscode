@@ -2,22 +2,27 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import type { SizeCount } from '@parsimony/core'
+import { classifyPath, type SizeCount } from '@parsimony/core'
 import { exec, failure, sh, succeeded } from './exec.ts'
 import type { BenchTask } from './task.ts'
 
 const require = createRequire(import.meta.url)
 
+/** Every measurement that could not be taken is null. */
 export interface RunMetrics {
+  /** The agent finished without error and the test command passed afterwards. */
   testsPassed: boolean
-  size: SizeCount
-  netSourceLines: number
+  /** The raw outcome of the test command after the agent, whatever the agent did. */
+  testCommandPassed: boolean | null
+  testsPassedAtBase: boolean | null
+  size: SizeCount | null
+  netSourceLines: number | null
   duplicatedBlocksAdded: number | null
-  reuseHits: number
+  reuseHits: number | null
   reuseExpected: number
   prCount: number
-  dependenciesAdded: number
-  dependenciesCoveredByPlatform: number
+  dependenciesAdded: number | null
+  dependenciesCoveredByPlatform: number | null
   dependenciesMissingFromRegistry: number | null
   dependenciesMissingNames: string[] | null
   dependenciesFailingVetting: number | null
@@ -71,13 +76,74 @@ export async function runTests(cmd: string, cwd: string, timeoutMs = 600000): Pr
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+interface FilePatch {
+  path: string
+  added: string[]
+  removed: string[]
+}
+
+/** Splits a `git diff --no-renames` patch into its files' added and removed lines. */
+function parsePatch(patch: string): FilePatch[] {
+  const files: FilePatch[] = []
+  let current: FilePatch | undefined
+  let inHunk = false
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      const paths = line.slice('diff --git '.length)
+      current = { path: paths.slice(2, (paths.length - 1) / 2), added: [], removed: [] }
+      files.push(current)
+      inHunk = false
+    } else if (!current) {
+      continue
+    } else if (line.startsWith('@@')) {
+      inHunk = true
+    } else if (inHunk && line.startsWith('+')) {
+      current.added.push(line.slice(1))
+    } else if (inHunk && line.startsWith('-')) {
+      current.removed.push(line.slice(1))
+    }
+  }
+  return files
+}
+
+const DEFINITION = (name: string): RegExp =>
+  new RegExp(
+    `^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:function\\*?|const|let|var|class)\\s+${escapeRegExp(name)}(?![\\w$])`,
+  )
+const REFERENCE = (name: string): RegExp => new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`, 'g')
+
+/**
+ * A proxy for reuse: an expected helper counts when the change adds net references to it in
+ * source files and does not add its own definition of that name.
+ */
 export function reuseHits(patch: string, expected: BenchTask['expectedReuse']): number {
-  const added = patch
-    .split('\n')
-    .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
-    .join('\n')
-  const used = (name: string): boolean =>
-    new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`).test(added)
-  return expected.filter(({ symbol, alternatives = [] }) => [symbol, ...alternatives].some(used))
-    .length
+  const source = parsePatch(patch).filter((f) => classifyPath(f.path) === 'source')
+  const net = (select: (line: string) => number): number =>
+    source.reduce(
+      (n, f) => n + f.added.reduce((a, l) => a + select(l), 0) - f.removed.reduce((a, l) => a + select(l), 0),
+      0,
+    )
+  const reused = (name: string): boolean => {
+    const definition = DEFINITION(name)
+    const reference = REFERENCE(name)
+    const defines = net((l) => (definition.test(l) ? 1 : 0))
+    const refers = net((l) => (definition.test(l) ? 0 : (l.match(reference)?.length ?? 0)))
+    return defines <= 0 && refers > 0
+  }
+  return expected.filter(({ symbol, alternatives = [] }) => [symbol, ...alternatives].some(reused)).length
+}
+
+const HIDING_FILES = new Set(['.gitignore', '.gitattributes'])
+const TEST_CONFIG = /^(?:(?:vitest|jest)\.config\.[^/]+|tsconfig[^/]*\.json)$/
+
+/** Changes that can hide work from the metrics or change what the tests check. */
+export function diffWarnings(patch: string): string[] {
+  const warnings: string[] = []
+  for (const { path, added } of parsePatch(patch)) {
+    const name = path.split('/').at(-1) ?? path
+    if (HIDING_FILES.has(name)) warnings.push(`changed ${path}`)
+    if (TEST_CONFIG.test(name)) warnings.push(`changed test config ${path}`)
+    if (added.some((l) => l.includes('jscpd:ignore'))) warnings.push(`added jscpd:ignore in ${path}`)
+  }
+  return warnings
 }
