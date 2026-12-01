@@ -82,6 +82,37 @@ interface FilePatch {
   removed: string[]
 }
 
+const C_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 }
+
+/**
+ * Reads the C-quoted path at the start of `text`; git quotes names that contain control
+ * characters, double quotes or backslashes.
+ */
+function unquote(text: string): string {
+  const bytes: number[] = []
+  let i = 1
+  while (i < text.length && text[i] !== '"') {
+    if (text[i] !== '\\') {
+      const char = text.codePointAt(i)!
+      bytes.push(...Buffer.from(String.fromCodePoint(char), 'utf8'))
+      i += char > 0xffff ? 2 : 1
+    } else if (/^[0-7]{3}$/.test(text.slice(i + 1, i + 4))) {
+      bytes.push(parseInt(text.slice(i + 1, i + 4), 8))
+      i += 4
+    } else {
+      bytes.push(C_ESCAPES[text[i + 1]] ?? text.charCodeAt(i + 1))
+      i += 2
+    }
+  }
+  return Buffer.from(bytes).toString('utf8')
+}
+
+/** The path of a `diff --git a/<path> b/<path>` header; with --no-renames both paths are equal. */
+function headerPath(paths: string): string {
+  if (paths.startsWith('"')) return unquote(paths).slice(2)
+  return paths.slice(2, (paths.length - 1) / 2)
+}
+
 /** Splits a `git diff --no-renames` patch into its files' added and removed lines. */
 function parsePatch(patch: string): FilePatch[] {
   const files: FilePatch[] = []
@@ -89,8 +120,7 @@ function parsePatch(patch: string): FilePatch[] {
   let inHunk = false
   for (const line of patch.split('\n')) {
     if (line.startsWith('diff --git ')) {
-      const paths = line.slice('diff --git '.length)
-      current = { path: paths.slice(2, (paths.length - 1) / 2), added: [], removed: [] }
+      current = { path: headerPath(line.slice('diff --git '.length)), added: [], removed: [] }
       files.push(current)
       inHunk = false
     } else if (!current) {

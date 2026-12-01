@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { diffWarnings, reuseHits } from './metrics.ts'
 import type { BenchTask } from './task.ts'
 import { captureDiff, guardGitInfo, prepareWorkspace, repoName, snapshotTree } from './workspace.ts'
 
@@ -182,6 +183,19 @@ describe('git isolation', () => {
     const { numstat, patch } = await captureDiff(dir, task.commit)
     expect(numstat).toContain('1\t0\tgrüße.ts')
     expect(patch).toContain('+++ b/grüße.ts')
+  })
+})
+
+describe('captureDiff with quoted paths', () => {
+  it('gives the metrics the real names of files with a tab or a double quote', async () => {
+    const dir = await prepareWorkspace(task, root)
+    await mkdir(join(dir, 'we"ird'))
+    await writeFile(join(dir, 'we"ird', 'vitest.config.ts'), 'x\n')
+    await mkdir(join(dir, 'src'))
+    await writeFile(join(dir, 'src', 'tab\t.test.ts'), 'formatDate(d)\n')
+    const { patch } = await captureDiff(dir, task.commit)
+    expect(diffWarnings(patch)).toEqual(['changed test config we"ird/vitest.config.ts'])
+    expect(reuseHits(patch, [{ symbol: 'formatDate', from: 'src/date.ts' }])).toBe(0)
   })
 })
 

@@ -105,6 +105,33 @@ describe('reuseHits', () => {
   })
 })
 
+const quoted = (path: string, lines: string[]): string =>
+  [
+    `diff --git "a/${path}" "b/${path}"`,
+    `--- "a/${path}"`,
+    `+++ "b/${path}"`,
+    `@@ -1,${lines.length} +1,${lines.length} @@`,
+    ...lines,
+  ].join('\n')
+
+describe('C-quoted patch paths', () => {
+  it('counts reuse in a source file whose name has a tab', () => {
+    expect(reuseHits(quoted('src/with\\ttab.ts', ['+formatDate(d)']), expected)).toBe(1)
+  })
+
+  it('does not count reuse in a test file whose name has a tab', () => {
+    expect(reuseHits(quoted('src/with\\ttab.test.ts', ['+formatDate(d)']), expected)).toBe(0)
+  })
+
+  it('names a file with a double quote by its real path', () => {
+    expect(diffWarnings(quoted('we\\"ird/vitest.config.ts', ['+x']))).toEqual(['changed test config we"ird/vitest.config.ts'])
+  })
+
+  it('decodes octal escapes as UTF-8 bytes', () => {
+    expect(diffWarnings(quoted('gr\\303\\274\\134e/.gitignore', ['+x']))).toEqual(['changed grü\\e/.gitignore'])
+  })
+})
+
 describe('diffWarnings', () => {
   it('is empty for an ordinary change', () => {
     expect(diffWarnings(file('src/x.ts', ['+const a = 1']))).toEqual([])
