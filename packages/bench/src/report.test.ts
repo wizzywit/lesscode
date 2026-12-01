@@ -28,6 +28,7 @@ function result(over: {
   warnings?: string[]
   heldOut?: number
   infraRetries?: number
+  testTimedOut?: boolean
 }): RunResult {
   const added = over.added ?? 10
   const deleted = over.deleted ?? 0
@@ -70,6 +71,10 @@ function result(over: {
     },
     heldOutApplied: over.heldOut ?? 0,
     infraRetries: over.infraRetries ?? 0,
+    tests: {
+      base: [{ exitCode: 1, timedOut: false, durationMs: 1000, infra: false }],
+      final: [{ exitCode: over.testTimedOut ? null : 0, timedOut: over.testTimedOut ?? false, durationMs: 1000, infra: false }],
+    },
     warnings: over.warnings ?? [],
     errors: [],
   }
@@ -127,6 +132,17 @@ describe('renderReport', () => {
     expect(md).toContain('| d | baseline | agent-failed (did not start) |')
     expect(md).toContain('| e | baseline | setup-failed |')
     expect(md).toContain('| f | baseline | agent-failed (killed by signal SIGKILL) |')
+  })
+
+  it('shows test timeout in the status when the final test run timed out', () => {
+    const md = renderReport([
+      result({ task: 'a', passed: false, testTimedOut: true }),
+      failed({ task: 'b', exitCode: 3, testTimedOut: true }),
+      { ...result({ task: 'c' }), tests: undefined } as unknown as RunResult,
+    ])
+    expect(md).toContain('| a | baseline | ok, test timeout | no |')
+    expect(md).toContain('| b | baseline | agent-failed (exit 3), test timeout | no |')
+    expect(md).toContain('| c | baseline | ok | yes |')
   })
 
   it('shows docs lines per row and sums them per variant', () => {

@@ -6,7 +6,9 @@ import { type AgentConfig, type AgentRun, NO_RESULT, runAgent } from './agent.ts
 import type { BenchConfig, Variant } from './config.ts'
 import { addedDependencies, missingFromRegistry, platformCovered, registryName, trustedScopes } from './deps.ts'
 import { exec, failure, message, sh, succeeded } from './exec.ts'
-import { countClones, diffWarnings, hasInfraPattern, isInfraFailure, reuseHits, type RunMetrics, runTests } from './metrics.ts'
+import {
+  countClones, diffWarnings, hasInfraPattern, isInfraFailure, reuseHits, type RunMetrics, runTests, type TestRun,
+} from './metrics.ts'
 import { type BenchTask, loadTasks } from './task.ts'
 import {
   applyHeldOut, captureDiff, guardGitInfo, overwriteHeldOut, prepareWorkspace, restorePaths, type SavedPaths, snapshotTree,
@@ -25,6 +27,14 @@ const VERSION_TIMEOUT_MS = 30000
 export type RunStatus =
   | 'ok' | 'workspace-failed' | 'setup-failed' | 'agent-failed' | 'measure-error' | 'infra-error'
 
+/** One run of the task's test command. `infra`: it failed with a container or Docker error. */
+export interface TestRecord {
+  exitCode: number | null
+  timedOut: boolean
+  durationMs: number
+  infra: boolean
+}
+
 export interface RunResult {
   taskId: string
   variant: string
@@ -38,6 +48,8 @@ export interface RunResult {
   heldOutApplied: number
   /** Test runs repeated because they failed with an infrastructure error. */
   infraRetries: number
+  /** Every test command run before and after the agent, retries included. */
+  tests: { base: TestRecord[]; final: TestRecord[] }
   /** Changes that can hide work from the metrics or change what the tests check. */
   warnings: string[]
   /** Errors from the harness itself: workspace, setup and measurement failures. */
@@ -102,14 +114,43 @@ interface CheckedTests {
   /** Both tries failed with an infrastructure error. */
   infraError: boolean
   retries: number
+  records: TestRecord[]
+  /** The output of every try, for the test log. */
+  log: string
 }
 
 /** Runs the test command; a run that fails with an infrastructure error is repeated once. */
 async function runTestsRetrying(cmd: string, cwd: string): Promise<CheckedTests> {
-  const first = await runTests(cmd, cwd)
-  if (!isInfraFailure(first)) return { passed: first.passed, infraError: false, retries: 0 }
-  const second = await runTests(cmd, cwd)
-  return { passed: second.passed, infraError: isInfraFailure(second), retries: 1 }
+  const records: TestRecord[] = []
+  const logs: string[] = []
+  let last: TestRun | undefined
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    last = await runTests(cmd, cwd)
+    const infra = isInfraFailure(last)
+    records.push({ exitCode: last.exitCode, timedOut: last.timedOut, durationMs: last.durationMs, infra })
+    const outcome = last.timedOut ? 'timed out' : `exit ${last.exitCode}`
+    logs.push(`=== test run ${attempt}: ${outcome}, ${last.durationMs} ms${infra ? ', infrastructure error' : ''} ===\n${last.output}`)
+    if (!infra) break
+  }
+  return {
+    passed: last!.passed,
+    infraError: records.at(-1)!.infra,
+    retries: records.length - 1,
+    records,
+    log: logs.join('\n'),
+  }
+}
+
+const LOG_LIMIT_BYTES = 1024 * 1024
+
+/** Writes a test log, keeping its last megabyte when it is longer. */
+async function writeTestLog(runDir: string, result: RunResult, phase: 'base' | 'final', log: string): Promise<void> {
+  let bytes = Buffer.from(log, 'utf8')
+  if (bytes.length > LOG_LIMIT_BYTES) {
+    const note = Buffer.from(`[log truncated: first ${bytes.length - LOG_LIMIT_BYTES} bytes and this line dropped]\n`)
+    bytes = Buffer.concat([note, bytes.subarray(bytes.length - LOG_LIMIT_BYTES + note.length)])
+  }
+  await writeFile(join(runDir, `${result.taskId}.${result.variant}.${phase}-test.log`), bytes)
 }
 
 async function runSetup(cmd: string, cwd: string): Promise<void> {
@@ -172,6 +213,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     metrics: emptyMetrics(task),
     heldOutApplied: 0,
     infraRetries: 0,
+    tests: { base: [], final: [] },
     warnings: [],
     errors: [],
   }
@@ -215,6 +257,8 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
 
   const atBase = await runTestsRetrying(task.test, dir)
   result.infraRetries += atBase.retries
+  result.tests.base = atBase.records
+  await writeTestLog(ctx.runDir, result, 'base', atBase.log)
   if (atBase.infraError) {
     return stop('infra-error', 'the base test run failed with a container or Docker error twice: the agent was not run')
   }
@@ -264,6 +308,8 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   } else {
     const final = await runTestsRetrying(task.test, dir)
     result.infraRetries += final.retries
+    result.tests.final = final.records
+    await writeTestLog(ctx.runDir, result, 'final', final.log)
     metrics.testCommandPassed = final.passed
     metrics.testsPassed = !agentFailed(result.agent) && final.passed
     infraError = final.infraError

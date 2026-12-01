@@ -26,6 +26,11 @@ const docsChanged = (r: RunResult): number | null =>
   r.metrics.size ? r.metrics.size.docs.added + r.metrics.size.docs.deleted : null
 
 function status(r: RunResult): string {
+  const text = runStatus(r)
+  return r.tests?.final.at(-1)?.timedOut ? `${text}, test timeout` : text
+}
+
+function runStatus(r: RunResult): string {
   if (r.status === 'infra-error') return 'infra-error (excluded)'
   if (r.status !== 'agent-failed') return r.status
   const { agent } = r

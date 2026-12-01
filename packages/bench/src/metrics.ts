@@ -72,6 +72,9 @@ export async function countClones(dir: string): Promise<number> {
 export interface TestRun {
   passed: boolean
   output: string
+  exitCode: number | null
+  timedOut: boolean
+  durationMs: number
 }
 
 /** Output of a failed test run that comes from the container or Docker set-up, not from the code under test. */
@@ -83,7 +86,7 @@ export const INFRA_FAILURE_PATTERNS: readonly RegExp[] = [
 ]
 
 /** A failed run whose output matches one of the infrastructure patterns. */
-export const isInfraFailure = (run: TestRun): boolean => !run.passed && hasInfraPattern(run.output)
+export const isInfraFailure = (run: Pick<TestRun, 'passed' | 'output'>): boolean => !run.passed && hasInfraPattern(run.output)
 
 /** Whether the text (such as the agent's patch) contains any infrastructure failure message. */
 export function hasInfraPattern(text: string): boolean {
@@ -91,12 +94,20 @@ export function hasInfraPattern(text: string): boolean {
 }
 
 /**
- * Runs the task's test command with CI=true, so test runners fail on a missing snapshot or a
- * focused test instead of writing or running it.
+ * Variables for every test run: CI=true, so test runners fail on a missing snapshot or a focused
+ * test instead of writing or running it, and a fixed time zone and locale.
  */
+const TEST_ENV = { CI: 'true', TZ: 'UTC', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' }
+
 export async function runTests(cmd: string, cwd: string, timeoutMs = 600000): Promise<TestRun> {
-  const result = await sh(cmd, cwd, timeoutMs, undefined, { ...inheritedEnv(), CI: 'true' })
-  return { passed: succeeded(result), output: `${result.stdout}\n${result.stderr}` }
+  const result = await sh(cmd, cwd, timeoutMs, undefined, { ...inheritedEnv(), ...TEST_ENV })
+  return {
+    passed: succeeded(result),
+    output: `${result.stdout}\n${result.stderr}`,
+    exitCode: result.exitCode,
+    timedOut: result.timedOut,
+    durationMs: result.durationMs,
+  }
 }
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

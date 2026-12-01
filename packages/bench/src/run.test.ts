@@ -207,7 +207,8 @@ describe('runBench', () => {
     config.variants = [{ name: 'with-parsimony' }, { name: 'b' }]
     const dir = await runBench(config, { task: 't1' })
     expect((await readdir(dir)).sort()).toEqual([
-      't1.b.json', 't1.b.patch', 't1.with-parsimony.json', 't1.with-parsimony.patch',
+      't1.b.base-test.log', 't1.b.final-test.log', 't1.b.json', 't1.b.patch',
+      't1.with-parsimony.base-test.log', 't1.with-parsimony.final-test.log', 't1.with-parsimony.json', 't1.with-parsimony.patch',
     ])
     expect((await readdir(join(process.env.TMPDIR!, 'pcb-ws'))).length).toBe(2)
     const { workspace } = await read(dir, 't1.with-parsimony.json')
@@ -289,7 +290,7 @@ describe('runBench', () => {
     })
     vi.mocked(runTests).mockImplementation(async () => {
       order.push('tests')
-      return { passed: true, output: '' }
+      return { passed: true, output: '', exitCode: 0, timedOut: false, durationMs: 1 }
     })
     config.agent = { command: [process.execPath, FAKE, 'edit'] }
     try {
@@ -663,6 +664,50 @@ describe('runBench', () => {
     const result = await read(await runBench(config, { task: 't17', variant: 'a' }), 't17.a.json')
     expect(result.status).toBe('ok')
     expect(await readdir(root)).toEqual(['ws-kept'])
+  })
+
+  describe('test run records', () => {
+    it('records each test run and writes the base and final test output next to the patch', async () => {
+      await writeTask('t30', { test: 'echo "run in $TZ"; test -f agent-out.ts' }, commit, join(base, 'repo'))
+      config.agent = { command: [process.execPath, FAKE, 'edit'] }
+      const dir = await runBench(config, { task: 't30', variant: 'a' })
+      const result = await read(dir, 't30.a.json')
+      expect(result.tests.base).toEqual([{ exitCode: 1, timedOut: false, durationMs: expect.any(Number), infra: false }])
+      expect(result.tests.final).toEqual([{ exitCode: 0, timedOut: false, durationMs: expect.any(Number), infra: false }])
+      expect(await readFile(join(dir, 't30.a.base-test.log'), 'utf8')).toContain('run in UTC')
+      expect(await readFile(join(dir, 't30.a.final-test.log'), 'utf8')).toContain('run in UTC')
+    })
+
+    it('records the retry of a test run that failed with an infrastructure error', async () => {
+      const ports = 'echo "Timed out after 60 seconds waiting for container ports to be bound" >&2; exit 1'
+      await writeTask('t31', { test: `if [ -f marker ]; then echo second; exit 0; else touch marker; ${ports}; fi` }, commit, join(base, 'repo'))
+      config.agent = { command: [process.execPath, FAKE, 'edit'] }
+      const dir = await runBench(config, { task: 't31', variant: 'a' })
+      const result = await read(dir, 't31.a.json')
+      expect(result.tests.base.map((t) => [t.exitCode, t.infra])).toEqual([[1, true], [0, false]])
+      const log = await readFile(join(dir, 't31.a.base-test.log'), 'utf8')
+      expect(log).toContain('container ports')
+      expect(log).toContain('second')
+    })
+
+    it('keeps only the last megabyte of a test log', async () => {
+      await writeTask('t32', { test: "head -c 1500000 /dev/zero | tr '\\0' a; echo; echo THE-END" }, commit, join(base, 'repo'))
+      config.agent = { command: [process.execPath, FAKE, 'edit'] }
+      const dir = await runBench(config, { task: 't32', variant: 'a' })
+      const log = await readFile(join(dir, 't32.a.final-test.log'))
+      expect(log.length).toBeLessThanOrEqual(1024 * 1024)
+      expect(log.toString('utf8')).toContain('THE-END')
+    })
+
+    it('records a final test run that timed out', async () => {
+      vi.mocked(runTests)
+        .mockResolvedValueOnce({ passed: true, output: '', exitCode: 0, timedOut: false, durationMs: 5 })
+        .mockResolvedValueOnce({ passed: false, output: 'slow', exitCode: null, timedOut: true, durationMs: 600000 })
+      config.agent = { command: [process.execPath, FAKE, 'edit'] }
+      const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+      expect(result.tests.final).toEqual([{ exitCode: null, timedOut: true, durationMs: 600000, infra: false }])
+      expect(result.metrics.testsPassed).toBe(false)
+    })
   })
 
   describe('infrastructure failures', () => {

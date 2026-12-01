@@ -255,7 +255,20 @@ describe('runTests', () => {
   })
 
   it('returns false when the command exceeds the timeout', async () => {
-    expect((await runTests('sleep 5', await tmp(), 200)).passed).toBe(false)
+    const run = await runTests('sleep 5', await tmp(), 200)
+    expect(run.passed).toBe(false)
+    expect(run.timedOut).toBe(true)
+  })
+
+  it('records the exit code, whether it timed out and how long it took', async () => {
+    const run = await runTests('exit 3', await tmp())
+    expect(run).toMatchObject({ exitCode: 3, timedOut: false })
+    expect(run.durationMs).toBeGreaterThanOrEqual(0)
+  })
+
+  it('runs with a fixed time zone and locale', async () => {
+    const run = await runTests('echo "tz=$TZ lang=$LANG lc=$LC_ALL ci=$CI"', await tmp())
+    expect(run.output).toContain('tz=UTC lang=en_US.UTF-8 lc=en_US.UTF-8 ci=true')
   })
 
   it('kills the grandchildren of a test command on timeout', { timeout: 15_000 }, async () => {
