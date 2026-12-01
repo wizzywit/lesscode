@@ -21,6 +21,7 @@ export interface RunMetrics {
   dependenciesAdded: number
   dependenciesCoveredByPlatform: number
   dependenciesMissingFromRegistry: number | null
+  dependenciesMissingNames: string[] | null
   dependenciesFailingVetting: number | null
 }
 

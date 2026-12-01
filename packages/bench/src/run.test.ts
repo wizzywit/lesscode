@@ -155,6 +155,7 @@ describe('runBench', () => {
     expect(metrics.dependenciesAdded).toBe(3)
     expect(metrics.dependenciesCoveredByPlatform).toBe(1)
     expect(metrics.dependenciesMissingFromRegistry).toBe(1)
+    expect(metrics.dependenciesMissingNames).toEqual(['@x/y'])
     expect(metrics.dependenciesFailingVetting).toBeNull()
   })
 
@@ -165,5 +166,6 @@ describe('runBench', () => {
     const { metrics } = await read(dir, 't1.a.json')
     expect(metrics.dependenciesAdded).toBe(3)
     expect(metrics.dependenciesMissingFromRegistry).toBeNull()
+    expect(metrics.dependenciesMissingNames).toBeNull()
   })
 })

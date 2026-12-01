@@ -12,6 +12,7 @@ export interface AddedDependency {
   name: string
   dev: boolean
   manifest: string
+  spec: string
 }
 
 type Manifest = { dependencies?: unknown; devDependencies?: unknown }
@@ -33,21 +34,37 @@ function parseManifest(text: string): Manifest | null {
   }
 }
 
-const keys = (value: unknown): string[] =>
-  value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : []
+const entries = (value: unknown): [string, string][] =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.entries(value).map(([name, spec]) => [name, String(spec)])
+    : []
 
 async function changedManifests(dir: string, baseCommit: string): Promise<string[]> {
-  const changed = await git(dir, ['diff', '--name-only', '-z', baseCommit])
+  const changed = await git(dir, ['diff', '--name-only', '--no-renames', '-z', baseCommit])
   const untracked = await git(dir, ['ls-files', '--others', '--exclude-standard', '-z'])
   const paths = [...changed.split('\0'), ...untracked.split('\0')]
-  return [...new Set(paths)].filter((p) => {
-    const parts = p.split('/')
-    return parts.at(-1) === 'package.json' && !parts.includes('node_modules')
-  })
+  return [...new Set(paths)].filter(isManifestPath)
+}
+
+function isManifestPath(path: string): boolean {
+  const parts = path.split('/')
+  return parts.at(-1) === 'package.json' && !parts.includes('node_modules')
+}
+
+async function movedFromDeleted(dir: string, baseCommit: string): Promise<Set<string>> {
+  const deleted = await git(dir, ['diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', baseCommit])
+  const names = new Set<string>()
+  for (const path of deleted.split('\0').filter(isManifestPath)) {
+    const manifest = parseManifest(await git(dir, ['show', `${baseCommit}:${path}`]).catch(() => ''))
+    if (!manifest) continue
+    for (const [name] of [...entries(manifest.dependencies), ...entries(manifest.devDependencies)]) names.add(name)
+  }
+  return names
 }
 
 export async function addedDependencies(dir: string, baseCommit: string): Promise<AddedDependency[]> {
   const added: AddedDependency[] = []
+  const movedNames = await movedFromDeleted(dir, baseCommit)
   for (const path of await changedManifests(dir, baseCommit)) {
     let after: Manifest | null
     try {
@@ -67,10 +84,14 @@ export async function addedDependencies(dir: string, baseCommit: string): Promis
     } catch {
       existedAtBase = false
     }
-    const known = new Set(existedAtBase ? [...keys(before.dependencies), ...keys(before.devDependencies)] : [])
+    const known = new Set(
+      existedAtBase
+        ? [...entries(before.dependencies), ...entries(before.devDependencies)].map(([n]) => n)
+        : [...movedNames],
+    )
     for (const [field, dev] of [['dependencies', false], ['devDependencies', true]] as const) {
-      for (const name of keys(after[field])) {
-        if (!known.has(name)) added.push({ name, dev, manifest: path })
+      for (const [name, spec] of entries(after[field])) {
+        if (!known.has(name)) added.push({ name, dev, manifest: path, spec })
       }
     }
   }
@@ -83,12 +104,28 @@ const PLATFORM_MANIFESTS = [nativeReplacements, microUtilsReplacements]
 export function platformCovered(names: string[]): string[] {
   return names.filter((name) =>
     PLATFORM_MANIFESTS.some((manifest) =>
-      manifest.mappings[name]?.replacements.some((id) => {
-        const type = manifest.replacements[id]?.type
+      Object.hasOwn(manifest.mappings, name) &&
+      manifest.mappings[name].replacements.some((id) => {
+        const type = Object.hasOwn(manifest.replacements, id) ? manifest.replacements[id].type : undefined
         return type !== undefined && PLATFORM_TYPES.has(type)
       }),
     ),
   )
+}
+
+const NON_REGISTRY = /^(workspace:|file:|link:|portal:|git[+:]|github:|gitlab:|bitbucket:|gist:|https?:|\.{0,2}\/|~\/)/i
+const SHORTHAND = /^[\w.-]+\/[\w.-]+(#.*)?$/
+
+/** The package name a specifier resolves to on the public registry, or null when it is not a registry install. */
+export function registryName(name: string, spec: string): string | null {
+  const trimmed = spec.trim()
+  if (trimmed.startsWith('npm:')) {
+    const target = trimmed.slice(4)
+    const at = target.lastIndexOf('@')
+    return at > 0 ? target.slice(0, at) : target || null
+  }
+  if (NON_REGISTRY.test(trimmed) || /\.(tgz|tar\.gz)$/i.test(trimmed) || SHORTHAND.test(trimmed)) return null
+  return name
 }
 
 const registryUrl = (name: string): string =>
@@ -112,17 +149,29 @@ export async function missingFromRegistry(
   }
 }
 
-export async function trustedScopes(dir: string): Promise<string[]> {
+const PUBLIC_HOSTS = new Set(['registry.npmjs.org', 'registry.yarnpkg.com', 'registry.npmmirror.com'])
+
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).host.toLowerCase()
+  } catch {
+    return null
+  }
+}
+
+export async function trustedScopes(dir: string, baseCommit: string): Promise<string[]> {
   let text: string
   try {
-    text = await readFile(join(dir, '.npmrc'), 'utf8')
+    text = await git(dir, ['show', `${baseCommit}:.npmrc`])
   } catch {
     return []
   }
   const scopes: string[] = []
   for (const line of text.split('\n')) {
-    const match = /^\s*(@[^:\s]+):registry\s*=/.exec(line)
-    if (match) scopes.push(match[1])
+    const match = /^\s*(@[^:\s]+):registry\s*=\s*(\S+)/.exec(line)
+    if (!match) continue
+    const host = hostOf(match[2])
+    if (host !== null && !PUBLIC_HOSTS.has(host)) scopes.push(match[1])
   }
   return scopes
 }

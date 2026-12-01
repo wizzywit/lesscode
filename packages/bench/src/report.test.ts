@@ -36,6 +36,7 @@ function result(over: {
       dependenciesAdded: over.deps ?? 0,
       dependenciesCoveredByPlatform: over.covered ?? 0,
       dependenciesMissingFromRegistry: over.missing === undefined ? 0 : over.missing,
+      dependenciesMissingNames: over.missing ? ['x'] : null,
       dependenciesFailingVetting: null,
       reuseHits: over.hits ?? 1,
       reuseExpected: 2,

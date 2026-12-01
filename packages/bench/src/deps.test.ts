@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { addedDependencies, missingFromRegistry, platformCovered, trustedScopes } from './deps.ts'
+import { addedDependencies, missingFromRegistry, platformCovered, registryName, trustedScopes } from './deps.ts'
 
 const run = promisify(execFile)
 const GIT = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false']
@@ -40,13 +40,13 @@ describe('addedDependencies', () => {
     const { dir, base } = await repo({ 'package.json': manifest({ a: '1' }) })
     await write(dir, 'package.json', manifest({ a: '1', b: '2' }))
     await git(dir, 'add', '-A')
-    expect(await addedDependencies(dir, base)).toEqual([{ name: 'b', dev: false, manifest: 'package.json' }])
+    expect(await addedDependencies(dir, base)).toEqual([{ name: 'b', dev: false, manifest: 'package.json', spec: '2' }])
   })
 
   it('flags devDependencies', async () => {
     const { dir, base } = await repo({ 'package.json': manifest({ a: '1' }) })
     await write(dir, 'package.json', manifest({ a: '1' }, { vitest: '3' }))
-    expect(await addedDependencies(dir, base)).toEqual([{ name: 'vitest', dev: true, manifest: 'package.json' }])
+    expect(await addedDependencies(dir, base)).toEqual([{ name: 'vitest', dev: true, manifest: 'package.json', spec: '3' }])
   })
 
   it('ignores version bumps', async () => {
@@ -60,8 +60,8 @@ describe('addedDependencies', () => {
     await write(dir, 'packages/x/package.json', manifest({ a: '1' }, { b: '2' }))
     await git(dir, 'add', '-A')
     expect(await addedDependencies(dir, base)).toEqual([
-      { name: 'a', dev: false, manifest: 'packages/x/package.json' },
-      { name: 'b', dev: true, manifest: 'packages/x/package.json' },
+      { name: 'a', dev: false, manifest: 'packages/x/package.json', spec: '1' },
+      { name: 'b', dev: true, manifest: 'packages/x/package.json', spec: '2' },
     ])
   })
 
@@ -78,6 +78,13 @@ describe('addedDependencies', () => {
     expect(await addedDependencies(dir, base)).toEqual([])
   })
 
+  it('does not count a moved manifest as new', async () => {
+    const { dir, base } = await repo({ 'old/package.json': manifest({ a: '1', b: '2' }) })
+    await mkdir(join(dir, 'new'))
+    await git(dir, 'mv', 'old/package.json', 'new/package.json')
+    expect(await addedDependencies(dir, base)).toEqual([])
+  })
+
   it('counts nothing when the base manifest is invalid JSON', async () => {
     const { dir, base } = await repo({ 'package.json': '{ nope' })
     await write(dir, 'package.json', manifest({ a: '1' }))
@@ -89,6 +96,10 @@ describe('platformCovered', () => {
   it('lists packages e18e replaces natively or with a micro utility', () => {
     // left-pad: native.json (String.prototype.padStart); is-number: micro-utilities.json (simple snippet)
     expect(platformCovered(['left-pad', 'is-number', 'react'])).toEqual(['left-pad', 'is-number'])
+  })
+
+  it('does not throw on prototype keys', () => {
+    expect(platformCovered(['constructor', 'toString'])).toEqual([])
   })
 
   it('does not count packages that only have a third-party replacement', () => {
@@ -133,17 +144,36 @@ describe('missingFromRegistry', () => {
   })
 })
 
-describe('trustedScopes', () => {
-  it('reads scope registry lines from .npmrc', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'bench-npmrc-'))
-    dirs.push(dir)
-    await write(dir, '.npmrc', '# c\n@acme:registry=https://npm.acme.test/\nregistry=https://x.test/\n@corp:registry = https://c.test\n')
-    expect(await trustedScopes(dir)).toEqual(['@acme', '@corp'])
+describe('registryName', () => {
+  it('skips non-registry specifiers', () => {
+    for (const spec of ['workspace:*', 'file:../x', 'link:../x', 'portal:../x', 'git+https://h/r.git', 'github:a/b', 'a/b', 'https://h/x.tgz', './x.tgz'])
+      expect(registryName('p', spec), spec).toBeNull()
   })
 
-  it('returns no scopes without an .npmrc', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'bench-npmrc-'))
-    dirs.push(dir)
-    expect(await trustedScopes(dir)).toEqual([])
+  it('checks registry ranges by name and npm aliases by their real name', () => {
+    expect(registryName('p', '^1.2.3')).toBe('p')
+    expect(registryName('p', 'npm:lodash@^4')).toBe('lodash')
+    expect(registryName('p', 'npm:@s/q@1')).toBe('@s/q')
+  })
+})
+
+describe('trustedScopes', () => {
+  const npmrc = '# c\n@acme:registry=https://npm.acme.test/\nregistry=https://x.test/\n@corp:registry = https://c.test\n@pub:registry=https://registry.npmjs.org/\n@yarn:registry=https://registry.yarnpkg.com/\n'
+
+  it('reads non-public scope registries from the base commit', async () => {
+    const { dir, base } = await repo({ '.npmrc': npmrc })
+    expect(await trustedScopes(dir, base)).toEqual(['@acme', '@corp'])
+  })
+
+  it('ignores scope lines added only in the workspace', async () => {
+    const { dir, base } = await repo({ '.npmrc': '@acme:registry=https://npm.acme.test/\n' })
+    await write(dir, '.npmrc', '@acme:registry=https://npm.acme.test/\n@halluc:registry=https://evil.test/\n')
+    expect(await trustedScopes(dir, base)).toEqual(['@acme'])
+  })
+
+  it('returns no scopes without an .npmrc at base', async () => {
+    const { dir, base } = await repo({})
+    await write(dir, '.npmrc', '@acme:registry=https://npm.acme.test/\n')
+    expect(await trustedScopes(dir, base)).toEqual([])
   })
 })

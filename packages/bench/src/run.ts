@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { countNumstat } from '@parsimony/core'
 import { type AgentConfig, type AgentRun, runAgent } from './agent.ts'
-import { addedDependencies, missingFromRegistry, platformCovered, trustedScopes } from './deps.ts'
+import { addedDependencies, missingFromRegistry, platformCovered, registryName, trustedScopes } from './deps.ts'
 import { countClones, reuseHits, type RunMetrics, runTests } from './metrics.ts'
 import { type BenchTask, loadTasks } from './task.ts'
 import { captureDiff, prepareWorkspace } from './workspace.ts'
@@ -47,6 +47,7 @@ const emptyMetrics = (task: BenchTask): RunMetrics => ({
   dependenciesAdded: 0,
   dependenciesCoveredByPlatform: 0,
   dependenciesMissingFromRegistry: null,
+  dependenciesMissingNames: null,
   dependenciesFailingVetting: null,
 })
 
@@ -71,16 +72,19 @@ async function runSetup(cmd: string, cwd: string): Promise<void> {
 async function dependencyMetrics(
   dir: string,
   baseCommit: string,
-): Promise<Pick<RunMetrics, 'dependenciesAdded' | 'dependenciesCoveredByPlatform' | 'dependenciesMissingFromRegistry'>> {
+): Promise<Pick<RunMetrics, 'dependenciesAdded' | 'dependenciesCoveredByPlatform' | 'dependenciesMissingFromRegistry' | 'dependenciesMissingNames'>> {
   const added = await addedDependencies(dir, baseCommit)
   const names = [...new Set(added.map((d) => d.name))]
-  const scopes = await trustedScopes(dir)
-  const untrusted = names.filter((n) => !scopes.some((s) => n.startsWith(`${s}/`)))
-  const missing = await missingFromRegistry(untrusted)
+  const scopes = await trustedScopes(dir, baseCommit)
+  const checkable = [
+    ...new Set(added.map((d) => registryName(d.name, d.spec)).filter((n): n is string => n !== null)),
+  ].filter((n) => !scopes.some((s) => n.startsWith(`${s}/`)))
+  const missing = await missingFromRegistry(checkable)
   return {
     dependenciesAdded: added.length,
     dependenciesCoveredByPlatform: platformCovered(names).length,
     dependenciesMissingFromRegistry: missing?.length ?? null,
+    dependenciesMissingNames: missing,
   }
 }
 
