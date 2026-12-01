@@ -10,6 +10,7 @@ The first part built is the benchmark (`packages/bench`), which measures what an
 
 - Node 24 or later and pnpm 12.
 - The `claude` CLI, logged in. Runs are billed to that login.
+- Docker: four Odudu tasks run Postgres through testcontainers, so a Docker daemon must be running.
 - Network access: each run clones the task repository and the dependency metric queries the npm registry.
 - Disk: about 2 GB per Odudu workspace. Runs execute one at a time, and a workspace stays on disk only when its run is not ok (or with `keepWorkspaces`).
 
@@ -27,14 +28,14 @@ pnpm bench report <runDir> [<runDir>...] [--out <file>]
 
 ### Metrics
 
-- **Status:** `ok`, or why the run failed: workspace, setup, agent (timeout, exit code, signal, is_error) or a measurement error.
+- **Status:** `ok`, or why the run failed: workspace, setup, agent (timeout, exit code, signal, is_error), a measurement error, or `infra-error`. A test run that fails with a container or Docker error is retried once; if the retry fails the same way, the run is reported as `infra-error` and excluded from the pass rate, medians and sums.
 - **Tests passed:** the agent finished without error and the task's test command passed afterwards.
 - **Base tests pass:** the test command already passed before the agent started. For a task with held-out tests, this should be "no".
 - **Source +/-, source changed, net source:** lines added and deleted in source files, their sum, and added minus deleted. Lockfiles, generated files and snapshots are excluded.
 - **Test lines, docs +/-:** lines added and deleted in test files and in Markdown, counted apart from source.
 - **Duplicates added:** jscpd clone count after the agent minus before.
 - **Deps +, platform-covered, missing from registry:** dependencies added to any `package.json`, those the e18e replacement data says the platform or a micro utility covers, and those the npm registry does not know.
-- **Reuse hits/expected:** expected helpers that gain net references in source. This is a name-based proxy for reuse, not proof of it. If an agent moves logic into a new function and makes the old helper a thin wrapper, that refactor scores 0 reuse; the size and duplicate metrics still tell copying apart from extracting.
+- **Reuse hits/expected:** expected helpers that gain net references in code files (.ts .tsx .js .jsx .mjs .cjs .mts .cts). This is a name-based proxy for reuse, not proof of it. If an agent moves logic into a new function and makes the old helper a thin wrapper, that refactor scores 0 reuse; the size and duplicate metrics still tell copying apart from extracting.
 - **Tokens:** input + output + cache read + cache creation, so cached tokens are included.
 - **Cost, wall time:** as reported by the agent, and the agent's run time.
 - **Warnings:** changes that can hide work from the metrics or change what the tests check, such as edits to `.gitignore`, test config or `.git/info`.
