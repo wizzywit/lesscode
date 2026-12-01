@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 const [mode] = process.argv.slice(2)
 
 if (mode === 'json') {
@@ -15,4 +16,9 @@ if (mode === 'json') {
   process.stdin.on('end', () => console.log('stdin closed'))
 } else if (mode === 'sleep') {
   setTimeout(() => {}, 5000)
+} else if (mode === 'edit-sleep') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  setTimeout(() => {}, 5000)
+} else if (mode === 'edit') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
 }

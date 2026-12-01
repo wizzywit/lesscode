@@ -1,0 +1,8 @@
+{
+  "tasksDir": "bench/tasks",
+  "resultsDir": "bench-results",
+  "agent": {
+    "command": ["claude", "-p", "--output-format", "json", "--permission-mode", "acceptEdits"]
+  },
+  "variants": [{ "name": "baseline" }]
+}

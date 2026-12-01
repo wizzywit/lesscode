@@ -86,4 +86,8 @@ describe('runTests', () => {
     await writeFile(join(dir, 'marker'), '')
     expect(await runTests('test -f marker', dir)).toBe(true)
   })
+
+  it('returns false when the command exceeds the timeout', async () => {
+    expect(await runTests('sleep 5', await tmp(), 200)).toBe(false)
+  })
 })

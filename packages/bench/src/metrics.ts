@@ -52,9 +52,9 @@ export async function countClones(dir: string): Promise<number> {
   }
 }
 
-export async function runTests(cmd: string, cwd: string): Promise<boolean> {
+export async function runTests(cmd: string, cwd: string, timeoutMs = 600000): Promise<boolean> {
   try {
-    await run('sh', ['-c', cmd], { cwd, maxBuffer: 64 * 1024 * 1024 })
+    await run('sh', ['-c', cmd], { cwd, maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs })
     return true
   } catch {
     return false
