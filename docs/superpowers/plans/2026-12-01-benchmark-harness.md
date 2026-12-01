@@ -406,6 +406,66 @@ renderReport(results: RunResult[]): string   // Markdown
 
   Message: `feat(bench): run orchestration, CLI and report`.
 
+### Task 6b: Dependency metrics
+
+Added after the design gained capability 4 (dependencies). Spec: `docs/design.md`, "Dependencies: least code to own" and "Evaluation".
+
+**Files:**
+- Create: `packages/bench/src/deps.ts`
+- Test: `packages/bench/src/deps.test.ts`
+- Modify: `packages/bench/src/metrics.ts` (RunMetrics fields), `packages/bench/src/run.ts` (populate), `packages/bench/src/report.ts` (columns and totals), `packages/bench/package.json` (add `module-replacements`, exact pin at its current version)
+
+**Interfaces:**
+- Consumes: the workspace after `captureDiff` (everything staged), the base commit.
+- Produces:
+
+```ts
+interface AddedDependency { name: string; dev: boolean; manifest: string } // manifest = repo-relative package.json path
+addedDependencies(dir: string, baseCommit: string): Promise<AddedDependency[]>
+platformCovered(names: string[]): string[]   // names e18e lists with a native or micro-utility replacement
+```
+
+- `RunMetrics` gains:
+  - `dependenciesAdded: number`
+  - `dependenciesCoveredByPlatform: number`
+  - `dependenciesFailingVetting: number | null` (always null until build step 4b; see the ruling below)
+
+**Rules:**
+- `addedDependencies` compares `dependencies` and `devDependencies` keys of every changed `package.json` (not under `node_modules`) between `git show <base>:<path>` and the working file.
+- A new manifest counts all of its entries. A manifest that existed at base but is unreadable or invalid JSON now counts nothing and does not throw.
+- Version bumps of existing names are not additions.
+
+Ruling: the "would fail vetting" count (`--vet`) is not computed in this task, because vetting is build step 4b and belongs in `@parsimony/core`. Writing a second vetter here would duplicate it. The baseline keeps every patch, so the count can be computed from saved patches once 4b lands.
+
+- [ ] **Step 1: Write the failing tests**
+  - `finds a dependency added to an existing manifest`: base has `{"dependencies":{"a":"1"}}`, the workspace adds `"b":"2"`. Expected: `[{name:'b', dev:false, manifest:'package.json'}]`.
+  - `flags devDependencies`
+  - `ignores version bumps`
+  - `counts all entries of a new nested manifest`: `packages/x/package.json` created with two dependencies.
+  - `ignores manifests under node_modules`
+  - `does not throw on invalid JSON`
+  - `platformCovered lists packages e18e replaces natively`: include one name the installed dataset lists as native (pick it from the dataset at implementation time and name it in the test) and `react`. Expected: only the former.
+
+- [ ] **Step 2: Run to verify failure**
+
+  Run: `pnpm vitest run packages/bench/src/deps.test.ts`
+  Expected: FAIL.
+
+- [ ] **Step 3: Implement**
+
+  - Implement `deps.ts`.
+  - Populate the new metrics in `run.ts` after `captureDiff`, alongside size. A failure here falls back to 0 and records the error, like the other metrics.
+  - Add `deps +` and `platform-covered` columns to the report, and per-variant sums to the totals.
+
+- [ ] **Step 4: Run to verify pass**
+
+  Run: `pnpm test && pnpm typecheck`
+  Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+  Message: `feat(bench): dependency metrics`.
+
 ### Task 7: Seed tasks on Odudu and a smoke baseline
 
 **Files:**
