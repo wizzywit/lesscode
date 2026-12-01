@@ -68,6 +68,12 @@ describe('loadTasks', () => {
     await expect(loadTasks(dir)).rejects.toThrow(/one.*timeoutMinutes/)
   })
 
+  it('rejects a task folder without task.json, naming folder and file', async () => {
+    const dir = await withTask('one', { ...valid, id: 'one' })
+    await mkdir(join(dir, 'empty'))
+    await expect(loadTasks(dir)).rejects.toThrow(/empty.*task\.json/)
+  })
+
   it('rejects a malformed expectedReuse entry', async () => {
     const dir = await withTask('one', { ...valid, id: 'one', expectedReuse: [{ symbol: 'x' }] })
     await expect(loadTasks(dir)).rejects.toThrow(/one.*expectedReuse/)

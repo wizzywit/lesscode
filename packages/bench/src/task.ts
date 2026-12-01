@@ -69,7 +69,12 @@ export async function loadTasks(dir: string): Promise<BenchTask[]> {
   const folders = entries.filter((e) => e.isDirectory()).map((e) => e.name)
   const tasks: BenchTask[] = []
   for (const folder of folders) {
-    const text = await readFile(join(dir, folder, 'task.json'), 'utf8')
+    let text: string
+    try {
+      text = await readFile(join(dir, folder, 'task.json'), 'utf8')
+    } catch {
+      fail(folder, 'task.json', 'is missing or unreadable')
+    }
     let raw: unknown
     try {
       raw = JSON.parse(text)
