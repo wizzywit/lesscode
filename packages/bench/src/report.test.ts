@@ -97,7 +97,7 @@ describe('renderReport', () => {
     expect(md).toMatch(/Median source lines changed \| 20 \(1 excluded\) \|/)
     expect(md).toContain('| c | baseline | infra-error (excluded) | no |')
     expect(md).toMatch(/Runs \| 3 \(1 not ok\) \|/)
-    expect(md).toContain('Pass rate excludes infra-error runs')
+    expect(md).toContain('Pass rate counts every run except infra-error runs')
   })
 
   it('shows n/a as pass rate when every run is an infra-error', () => {
