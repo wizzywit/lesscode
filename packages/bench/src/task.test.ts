@@ -125,6 +125,19 @@ describe('loadTasks', () => {
     },
   )
 
+  it.each([
+    [['.GIT/config'], /entry 0 must be a relative path/],
+    [['sub/.Git/x'], /entry 0 must be a relative path/],
+    [['a.ts', 'a.ts'], /lists "a.ts" twice/],
+  ])('rejects heldOut %j even when the files exist', async (heldOut, problem) => {
+    const dir = await withTask('one', { ...valid, id: 'one', heldOut })
+    for (const path of heldOut) {
+      await mkdir(join(dir, 'one', 'held-out', path, '..'), { recursive: true })
+      await writeFile(join(dir, 'one', 'held-out', path), 'x')
+    }
+    await expect(loadTasks(dir)).rejects.toThrow(problem)
+  })
+
   it('rejects heldOut that is not an array', async () => {
     const dir = await withTask('one', { ...valid, id: 'one', heldOut: 'a.ts' })
     await expect(loadTasks(dir)).rejects.toThrow(/one.*heldOut/)

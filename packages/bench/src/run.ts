@@ -1,6 +1,6 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { countNumstat } from '@parsimony/core'
 import { type AgentConfig, type AgentRun, NO_RESULT, runAgent } from './agent.ts'
 import type { BenchConfig, Variant } from './config.ts'
@@ -106,7 +106,13 @@ interface RunContext {
   workspaceRoot: string
 }
 
-async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promise<RunResult> {
+interface Outcome {
+  result: RunResult
+  /** The directory that holds the workspace, once one was made. */
+  home: string | null
+}
+
+async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promise<Outcome> {
   const result: RunResult = {
     taskId: task.id,
     variant: variant.name,
@@ -120,16 +126,19 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     warnings: [],
     errors: [],
   }
-  const stop = async (status: RunStatus, err: unknown): Promise<RunResult> => {
+  let home: string | null = null
+  const stop = async (status: RunStatus, err: unknown): Promise<Outcome> => {
     result.status = status
     result.errors.push(message(err))
     await writeResult(ctx.runDir, result, '')
-    return result
+    return { result, home }
   }
 
   let dir: string
   try {
-    dir = await prepareWorkspace(task, ctx.workspaceRoot)
+    const workspace = await prepareWorkspace(task, ctx.workspaceRoot)
+    dir = workspace.dir
+    home = workspace.home
   } catch (err) {
     return stop('workspace-failed', err)
   }
@@ -171,7 +180,8 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   result.agent = await runAgent(ctx.agent, task.prompt, dir, task.timeoutMinutes * 60000)
 
   if (await attempt(restoreGitInfo)) result.warnings.push('changed .git/info (restored before measuring)')
-  for (const path of (await attempt(() => restorePaths(dir, heldOutBase))) ?? []) {
+  const agentWrote = await attempt(() => restorePaths(dir, heldOutBase))
+  for (const path of agentWrote ?? []) {
     result.warnings.push(`wrote to held-out path ${path} (not counted; replaced by the held-out file)`)
   }
   let patch = ''
@@ -190,18 +200,23 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     metrics.duplicatedBlocksAdded = clonesAfter - clonesBefore
   }
   result.heldOutApplied = (await attempt(() => overwriteHeldOut(dir, task))) ?? 0
-  metrics.testCommandPassed = await runTests(task.test, dir)
-  metrics.testsPassed = !agentFailed(result.agent) && metrics.testCommandPassed
+  const heldOutCount = task.heldOut?.length ?? 0
+  if (heldOutCount && (agentWrote === undefined || result.heldOutApplied !== heldOutCount)) {
+    errors.push('held-out files could not be written back: the final test run was skipped')
+  } else {
+    metrics.testCommandPassed = await runTests(task.test, dir)
+    metrics.testsPassed = !agentFailed(result.agent) && metrics.testCommandPassed
+  }
 
   if (agentFailed(result.agent)) result.status = 'agent-failed'
   else if (errors.length) result.status = 'measure-error'
   await writeResult(ctx.runDir, result, patch)
-  return result
+  return { result, home }
 }
 
 /** Deletes the workspace of an ok run; a run that is not ok keeps it for inspection. */
-async function cleanUp(result: RunResult, keep: boolean): Promise<void> {
-  if (result.workspace === null) return
+async function cleanUp({ result, home }: Outcome, keep: boolean): Promise<void> {
+  if (home === null) return
   const name = `${result.taskId}.${result.variant}`
   if (result.status !== 'ok') {
     console.error(`kept workspace ${name} (${result.status}): ${result.workspace}`)
@@ -209,7 +224,7 @@ async function cleanUp(result: RunResult, keep: boolean): Promise<void> {
   }
   if (keep) return
   try {
-    await rm(dirname(result.workspace), { recursive: true, force: true })
+    await rm(home, { recursive: true, force: true })
   } catch (err) {
     console.error(`could not delete workspace ${name}: ${message(err)}`)
   }

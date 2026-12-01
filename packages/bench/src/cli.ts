@@ -1,5 +1,6 @@
+import { realpathSync } from 'node:fs'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
-import { basename, join, resolve } from 'node:path'
+import { basename, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { killAll } from './exec.ts'
 import { renderMultiRunReport, renderReport } from './report.ts'
@@ -13,6 +14,24 @@ const USAGE = `Usage:
 async function readResults(runDir: string): Promise<RunResult[]> {
   const files = (await readdir(runDir)).filter((f) => f.endsWith('.json')).sort()
   return Promise.all(files.map(async (f) => JSON.parse(await readFile(join(runDir, f), 'utf8')) as RunResult))
+}
+
+/** Names each run by its directory name, or by its path relative to the working directory when two names clash. */
+function runNames(dirs: string[]): string[] {
+  const resolved = dirs.map((d) => realpathSync(resolve(d)))
+  const twice = resolved.find((d, i) => resolved.indexOf(d) !== i)
+  if (twice !== undefined) throw new Error(`run directory ${twice} is given more than once`)
+  const names = resolved.map((d) => basename(d))
+  return resolved.map((d, i) =>
+    names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : relative(realpathSync(process.cwd()), d) || '.',
+  )
+}
+
+async function multiRunReport(dirs: string[]): Promise<string> {
+  const names = runNames(dirs)
+  return renderMultiRunReport(
+    await Promise.all(dirs.map(async (dir, i) => ({ run: names[i], results: await readResults(dir) }))),
+  )
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -43,9 +62,7 @@ async function main(argv: string[]): Promise<number> {
     const report =
       runDirs.length === 1
         ? renderReport(await readResults(runDirs[0]))
-        : renderMultiRunReport(
-            await Promise.all(runDirs.map(async (dir) => ({ run: basename(resolve(dir)), results: await readResults(dir) }))),
-          )
+        : await multiRunReport(runDirs)
     const out = values.out ?? (runDirs.length === 1 ? join(runDirs[0], 'report.md') : undefined)
     if (out) await writeFile(out, report)
     console.log(report)

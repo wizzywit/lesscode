@@ -43,11 +43,11 @@ const result = (taskId: string): RunResult => ({
 let base: string
 const runDir = async (name: string, tasks: string[]): Promise<string> => {
   const dir = join(base, name)
-  await mkdir(dir)
+  await mkdir(dir, { recursive: true })
   for (const t of tasks) await writeFile(join(dir, `${t}.baseline.json`), JSON.stringify(result(t)))
   return dir
 }
-const cli = async (...args: string[]): Promise<string> => (await run(process.execPath, [CLI, ...args])).stdout
+const cli = async (...args: string[]): Promise<string> => (await run(process.execPath, [CLI, ...args], { cwd: base })).stdout
 
 beforeEach(async () => {
   base = await mkdtemp(join(tmpdir(), 'bench-cli-'))
@@ -89,5 +89,20 @@ describe('bench report', () => {
     const dir = await runDir('r1', ['a'])
     await cli('report', dir)
     expect(await cli('report', dir)).toContain('| a | baseline | ok |')
+  })
+
+  it('rejects the same run directory given twice', async () => {
+    const dir = await runDir('r1', ['a'])
+    await expect(cli('report', dir, join(base, 'x', '..', 'r1'))).rejects.toThrow(/r1.*more than once/)
+  })
+
+  it('names runs by their relative path when two share a name', async () => {
+    const a = await runDir(join('one', 'r1'), ['a'])
+    const b = await runDir(join('two', 'r1'), ['a'])
+    const c = await runDir('r3', ['a'])
+    const out = await cli('report', a, b, c)
+    expect(out).toContain('| one/r1 | a | baseline | ok |')
+    expect(out).toContain('| two/r1 | a | baseline | ok |')
+    expect(out).toContain('| r3 | a | baseline | ok |')
   })
 })

@@ -133,8 +133,8 @@ export function exec(bin: string, args: string[], options: ExecOptions = {}): Pr
 }
 
 /** Runs a shell command line. */
-export function sh(cmd: string, cwd: string, timeoutMs: number, graceMs?: number): Promise<ExecResult> {
-  return exec('sh', ['-c', cmd], { cwd, timeoutMs, graceMs })
+export function sh(cmd: string, cwd: string, timeoutMs: number, graceMs?: number, env?: NodeJS.ProcessEnv): Promise<ExecResult> {
+  return exec('sh', ['-c', cmd], { cwd, timeoutMs, graceMs, env })
 }
 
 export const succeeded = (result: ExecResult): boolean => result.exitCode === 0 && !result.timedOut

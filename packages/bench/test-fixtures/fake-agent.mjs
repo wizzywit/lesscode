@@ -54,6 +54,11 @@ if (mode === 'json') {
   writeFileSync('agent-out.ts', `export const saw = ${existsSync('tests')}\n`)
   mkdirSync('tests', { recursive: true })
   writeFileSync('tests/check.sh', 'exit 1\n')
+} else if (mode === 'lock-held-out') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  mkdirSync('tests', { recursive: true })
+  writeFileSync('tests/check.sh', 'exit 0\n')
+  chmodSync('tests', 0o555)
 } else if (mode === 'edit-dep') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
   writeFileSync('package.json', '{"dependencies":{"left-pad":"1","@acme/tool":"1","@x/y":"1"}}\n')

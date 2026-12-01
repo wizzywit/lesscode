@@ -81,16 +81,19 @@ function parseTask(folder: string, raw: unknown): BenchTask {
 
 function parseHeldOut(folder: string, raw: unknown): string[] {
   if (!Array.isArray(raw)) fail(folder, 'heldOut', 'must be an array of repo-relative paths')
-  return raw.map((path: unknown, i) => {
+  const paths = raw.map((path: unknown, i) => {
     const parts = typeof path === 'string' ? path.split('/') : []
     if (
       typeof path !== 'string' || path === '' || path.includes('\\') ||
-      parts.some((p) => p === '' || p === '.' || p === '..' || p === '.git')
+      parts.some((p) => p === '' || p === '.' || p === '..' || p.toLowerCase() === '.git')
     ) {
       fail(folder, 'heldOut', `entry ${i} must be a relative path without "..", "." or ".git" segments`)
     }
     return path
   })
+  const duplicate = paths.find((p, i) => paths.indexOf(p) !== i)
+  if (duplicate !== undefined) fail(folder, 'heldOut', `lists "${duplicate}" twice`)
+  return paths
 }
 
 async function checkHeldOut(folder: string, task: BenchTask, heldOutDir: string): Promise<void> {

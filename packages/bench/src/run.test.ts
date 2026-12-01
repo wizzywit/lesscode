@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -54,14 +54,22 @@ async function writeTask(id: string, extra: Record<string, unknown>, commit: str
   )
 }
 
-async function writeHeldOutTask(id: string, files: Record<string, string>, extra: Record<string, unknown>): Promise<void> {
-  await writeTask(id, { heldOut: Object.keys(files), ...extra }, commit, join(base, 'repo'))
+async function writeHeldOutTask(
+  id: string,
+  files: Record<string, string>,
+  extra: Record<string, unknown>,
+  repo = join(base, 'repo'),
+): Promise<string> {
+  await writeTask(id, { heldOut: Object.keys(files), ...extra }, commit, repo)
   for (const [path, content] of Object.entries(files)) {
     const file = join(base, 'tasks', id, 'held-out', path)
     await mkdir(dirname(file), { recursive: true })
     await writeFile(file, content)
   }
+  return join(base, 'tasks', id, 'held-out')
 }
+
+const VITEST = fileURLToPath(new URL('../../../node_modules/vitest', import.meta.url))
 
 beforeEach(async () => {
   base = await mkdtemp(join(tmpdir(), 'bench-run-'))
@@ -474,5 +482,51 @@ describe('runBench', () => {
     const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
     expect(result.status).toBe('ok')
     expect(await readFile(join(result.workspace!, 'agent-out.ts'), 'utf8')).toContain('x = 1')
+  })
+
+  it('does not pass a run whose held-out files could not be written back', async () => {
+    await writeHeldOutTask('t14', { 'tests/check.sh': 'test -f missing-feature\n' }, { test: 'sh tests/check.sh' })
+    config.agent = { command: [process.execPath, FAKE, 'lock-held-out'] }
+    const result = await read(await runBench(config, { task: 't14', variant: 'a' }), 't14.a.json')
+    await chmod(join(result.workspace!, 'tests'), 0o755)
+    expect(result.status).toBe('measure-error')
+    expect(result.metrics.testsPassed).toBe(false)
+    expect(result.metrics.testCommandPassed).toBeNull()
+  })
+
+  it('runs the tests with CI=true so a missing snapshot fails and is not written', { timeout: 60_000 }, async () => {
+    const setup = `mkdir node_modules && ln -s '${VITEST}' node_modules/vitest`
+    await writeHeldOutTask(
+      't15',
+      { 'snap.test.ts': "import { expect, test } from 'vitest'\ntest('s', () => { expect({ a: 1 }).toMatchSnapshot() })\n" },
+      { setup, test: 'node node_modules/vitest/vitest.mjs run' },
+    )
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    config.keepWorkspaces = true
+    const result = await read(await runBench(config, { task: 't15', variant: 'a' }), 't15.a.json')
+    expect(result.metrics.testsPassedAtBase).toBe(false)
+    expect(result.metrics.testCommandPassed).toBe(false)
+    expect(await readdir(result.workspace!)).not.toContain('__snapshots__')
+  })
+
+  it('keeps the mode of an executable held-out test', async () => {
+    const heldOut = await writeHeldOutTask('t16', { 'tests/check.sh': '#!/bin/sh\ntest -f agent-out.ts\n' }, { test: './tests/check.sh' })
+    await chmod(join(heldOut, 'tests', 'check.sh'), 0o755)
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    config.keepWorkspaces = true
+    const result = await read(await runBench(config, { task: 't16', variant: 'a' }), 't16.a.json')
+    expect(result.metrics.testsPassedAtBase).toBe(false)
+    expect(result.metrics.testCommandPassed).toBe(true)
+    expect((await stat(join(result.workspace!, 'tests', 'check.sh'))).mode & 0o777).toBe(0o755)
+  })
+
+  it('deletes only its own workspace when the repo path ends in /.', async () => {
+    await writeTask('t17', {}, commit, `${join(base, 'repo')}/.`)
+    const root = join(process.env.TMPDIR!, 'pcb-ws')
+    await mkdir(join(root, 'ws-kept', 'repo'), { recursive: true })
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't17', variant: 'a' }), 't17.a.json')
+    expect(result.status).toBe('ok')
+    expect(await readdir(root)).toEqual(['ws-kept'])
   })
 })

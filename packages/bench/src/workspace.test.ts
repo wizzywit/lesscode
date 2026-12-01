@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
-import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { diffWarnings, reuseHits } from './metrics.ts'
@@ -57,32 +57,48 @@ afterEach(async () => {
 
 describe('prepareWorkspace', () => {
   it('checks out the pinned commit', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     expect(await git(dir, 'rev-parse', 'HEAD')).toBe(task.commit)
   })
 
   it('clones into ws-<random>/<repo name>', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     expect(dir).toMatch(new RegExp(`^${root}/ws-[^/]+/source$`))
   })
 
+  it('records the directory it made, which holds the clone', async () => {
+    const { dir, home } = await prepareWorkspace(task, root)
+    expect(dirname(dir)).toBe(home)
+    expect(basename(home)).toMatch(/^ws-/)
+  })
+
+  it('fetches only the pinned commit, with no remote and no ref but HEAD', async () => {
+    const later = await git(source, 'rev-parse', 'HEAD')
+    const dir = (await prepareWorkspace(task, root)).dir
+    await expect(git(dir, 'cat-file', '-e', later)).rejects.toThrow()
+    expect(await git(dir, 'log', '--all', '--format=%H')).toBe(task.commit)
+    expect(await git(dir, 'remote')).toBe('')
+    expect(await git(dir, 'for-each-ref')).toBe('')
+    expect(await readdir(join(dir, '.git'))).not.toContain('FETCH_HEAD')
+  })
+
   it('never reuses a directory', async () => {
-    const a = await prepareWorkspace(task, root)
-    const b = await prepareWorkspace(task, root)
+    const a = (await prepareWorkspace(task, root)).dir
+    const b = (await prepareWorkspace(task, root)).dir
     expect(a).not.toBe(b)
   })
 })
 
 describe('captureDiff', () => {
   it('counts untracked new files', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     await writeFile(join(dir, 'new.ts'), 'a\nb\nc\n')
     const { numstat } = await captureDiff(dir, task.commit)
     expect(numstat).toContain('3\t0\tnew.ts')
   })
 
   it('counts changes the agent committed', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     await writeFile(join(dir, 'done.ts'), 'x\ny\n')
     await git(dir, 'add', '-A')
     await git(dir, 'commit', '-q', '-m', 'agent')
@@ -94,7 +110,7 @@ describe('captureDiff', () => {
 
 describe('captureDiff hiding channels', () => {
   it('counts edits to a file the agent marked skip-worktree', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     await git(dir, 'update-index', '--skip-worktree', 'a.txt')
     await writeFile(join(dir, 'a.txt'), 'one\ntwo\n')
     const { numstat, patch } = await captureDiff(dir, task.commit)
@@ -103,7 +119,7 @@ describe('captureDiff hiding channels', () => {
   })
 
   it('counts edits to a file outside a sparse checkout the agent turned on', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     await git(dir, 'config', 'core.sparseCheckout', 'true')
     await git(dir, 'config', 'core.sparseCheckoutCone', 'false')
     await writeFile(join(dir, '.git', 'info', 'sparse-checkout'), '/b.txt\n')
@@ -114,7 +130,7 @@ describe('captureDiff hiding channels', () => {
   })
 
   it('counts edits to a file the agent marked assume-unchanged', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     await git(dir, 'update-index', '--assume-unchanged', 'a.txt')
     await writeFile(join(dir, 'a.txt'), 'one\ntwo\n')
     const { numstat } = await captureDiff(dir, task.commit)
@@ -122,7 +138,7 @@ describe('captureDiff hiding channels', () => {
   })
 
   it('counts line sizes when the workspace sets core.bigFileThreshold', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     await git(dir, 'config', 'core.bigFileThreshold', '1')
     await writeFile(join(dir, 'new.ts'), 'a\nb\nc\n')
     const { numstat, patch } = await captureDiff(dir, task.commit)
@@ -131,7 +147,7 @@ describe('captureDiff hiding channels', () => {
   })
 
   it('leaves the agent index alone and removes its temporary index', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     const tmp = join(root, 'tmp')
     await mkdir(tmp)
     process.env.TMPDIR = tmp
@@ -147,7 +163,7 @@ describe('captureDiff hiding channels', () => {
     process.env.GIT_WORK_TREE = bogus
     process.env.GIT_INDEX_FILE = join(bogus, 'index')
     process.env.GIT_OBJECT_DIRECTORY = bogus
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     const tree = await snapshotTree(dir)
     await writeFile(join(dir, 'new.ts'), 'a\nb\n')
     const { numstat } = await captureDiff(dir, tree)
@@ -164,7 +180,7 @@ describe('git isolation', () => {
       `[color]\n\tui = always\n[core]\n\texcludesFile = ${ignore}\n\tquotePath = true\n[diff]\n\tnoprefix = true\n`,
     )
     process.env.GIT_CONFIG_GLOBAL = globalConfig
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     await writeFile(join(dir, 'new.ts'), 'a\nb\nc\n')
     const { numstat, patch } = await captureDiff(dir, task.commit)
     expect(numstat).toContain('3\t0\tnew.ts')
@@ -173,7 +189,7 @@ describe('git isolation', () => {
   })
 
   it('ignores diff and exclude settings the workspace config sets', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     const ignore = join(dir, '..', 'local-ignore')
     await writeFile(ignore, 'new.ts\n')
     await git(dir, 'config', 'core.excludesFile', ignore)
@@ -189,7 +205,7 @@ describe('git isolation', () => {
   })
 
   it('does not quote non-ASCII paths', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     await writeFile(join(dir, 'grüße.ts'), 'x\n')
     const { numstat, patch } = await captureDiff(dir, task.commit)
     expect(numstat).toContain('1\t0\tgrüße.ts')
@@ -199,7 +215,7 @@ describe('git isolation', () => {
 
 describe('captureDiff with quoted paths', () => {
   it('gives the metrics the real names of files with a tab or a double quote', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     await mkdir(join(dir, 'we"ird'))
     await writeFile(join(dir, 'we"ird', 'vitest.config.ts'), 'x\n')
     await mkdir(join(dir, 'src'))
@@ -216,6 +232,10 @@ describe('repoName', () => {
     ['git@github.com:org/odudu.git', 'odudu'],
     ['/abs/path/to/repo/', 'repo'],
     ['/', 'repo'],
+    ['/abs/path/to/repo/.', 'repo'],
+    ['/abs/path/to/..', 'repo'],
+    ['', 'repo'],
+    ['.git', 'repo'],
   ])('names %s %s', (repo, name) => {
     expect(repoName(repo)).toBe(name)
   })
@@ -223,7 +243,7 @@ describe('repoName', () => {
 
 describe('snapshotTree', () => {
   it('diffs only what changes after the snapshot and leaves the index at HEAD', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     await writeFile(join(dir, 'setup-output.ts'), 'generated\n')
     const tree = await snapshotTree(dir)
     expect(await git(dir, 'status', '--porcelain')).toBe('?? setup-output.ts')
@@ -235,7 +255,7 @@ describe('snapshotTree', () => {
 
 describe('guardGitInfo', () => {
   it('restores .git/info and reports the change', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     const exclude = join(dir, '.git', 'info', 'exclude')
     const original = await readFile(exclude, 'utf8')
     const restore = await guardGitInfo(dir)
@@ -247,13 +267,13 @@ describe('guardGitInfo', () => {
   })
 
   it('reports no change when .git/info is untouched', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     const restore = await guardGitInfo(dir)
     expect(await restore()).toBe(false)
   })
 
   it('recreates a deleted .git/info', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     const restore = await guardGitInfo(dir)
     await rm(join(dir, '.git', 'info'), { recursive: true })
     await mkdir(join(dir, '.git', 'info', 'nested'), { recursive: true })
@@ -273,7 +293,7 @@ describe('held-out files', () => {
   }
 
   it('applies, removes and restores held-out files, new directories included', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     const t = await heldOutTask({ 'a.txt': 'held\n', 'tests/deep/new.sh': 'x\n' })
     const saved = await applyHeldOut(dir, t)
     expect(await readFile(join(dir, 'tests', 'deep', 'new.sh'), 'utf8')).toBe('x\n')
@@ -283,8 +303,25 @@ describe('held-out files', () => {
     expect(await restorePaths(dir, saved)).toEqual([])
   })
 
+  it('keeps the mode of held-out files and restores the base mode', async () => {
+    const dir = (await prepareWorkspace(task, root)).dir
+    await chmod(join(dir, 'a.txt'), 0o755)
+    const t = await heldOutTask({ 'a.txt': 'held\n', 'tests/check.sh': 'exit 0\n' })
+    await chmod(join(t.heldOutDir!, 'tests', 'check.sh'), 0o755)
+    await chmod(join(t.heldOutDir!, 'a.txt'), 0o644)
+    const saved = await applyHeldOut(dir, t)
+    const mode = async (p: string): Promise<number> => (await stat(join(dir, p))).mode & 0o777
+    expect(await mode('tests/check.sh')).toBe(0o755)
+    expect(await mode('a.txt')).toBe(0o644)
+    await restorePaths(dir, saved)
+    expect(await mode('a.txt')).toBe(0o755)
+    await overwriteHeldOut(dir, t)
+    expect(await mode('tests/check.sh')).toBe(0o755)
+    expect(await mode('a.txt')).toBe(0o644)
+  })
+
   it('does not write through a link the agent put where a held-out directory belongs', async () => {
-    const dir = await prepareWorkspace(task, root)
+    const dir = (await prepareWorkspace(task, root)).dir
     const t = await heldOutTask({ 'tests/check.sh': 'x\n' })
     const saved = await applyHeldOut(dir, t)
     await restorePaths(dir, saved)

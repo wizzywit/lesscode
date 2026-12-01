@@ -70,8 +70,12 @@ export async function countClones(dir: string): Promise<number> {
   }
 }
 
+/**
+ * Runs the task's test command with CI=true, so test runners fail on a missing snapshot or a
+ * focused test instead of writing or running it.
+ */
 export async function runTests(cmd: string, cwd: string, timeoutMs = 600000): Promise<boolean> {
-  return succeeded(await sh(cmd, cwd, timeoutMs))
+  return succeeded(await sh(cmd, cwd, timeoutMs, undefined, { ...inheritedEnv(), CI: 'true' }))
 }
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

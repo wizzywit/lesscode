@@ -1,18 +1,44 @@
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { DIFF_FLAGS, git } from './exec.ts'
 import type { BenchTask } from './task.ts'
 
-export const repoName = (repo: string): string =>
-  basename(repo.replace(/[/\\]+$/, '')).replace(/\.git$/, '') || 'repo'
+export function repoName(repo: string): string {
+  const name = basename(repo.replace(/[/\\]+$/, '')).replace(/\.git$/, '')
+  return name === '' || name === '.' || name === '..' ? 'repo' : name
+}
 
-/** Clones the task into `<root>/ws-<random>/<repo name>`, a path that names no variant. */
-export async function prepareWorkspace(task: BenchTask, root: string): Promise<string> {
-  const dir = join(await mkdtemp(join(root, 'ws-')), repoName(task.repo))
-  await git(undefined, ['clone', '--no-checkout', task.repo, dir])
-  await git(dir, ['checkout', '--detach', task.commit])
-  return dir
+/** A URL or scp-style address is passed to git as it is; a local path is made absolute. */
+const fetchSource = (repo: string): string =>
+  /^[a-z][a-z0-9+.-]*:\/\//i.test(repo) || /^[^/]*:/.test(repo) ? repo : resolve(repo)
+
+export interface Workspace {
+  /** The checkout. */
+  dir: string
+  /** The directory made for this workspace, which holds `dir`; deleting it deletes the workspace. */
+  home: string
+}
+
+/**
+ * Checks out the pinned commit in `<root>/ws-<random>/<repo name>`, a path that names no
+ * variant. Only that commit is fetched, without history, tags or a remote, so the agent cannot
+ * read later upstream changes.
+ */
+export async function prepareWorkspace(task: BenchTask, root: string): Promise<Workspace> {
+  const home = await mkdtemp(join(root, 'ws-'))
+  const dir = join(home, repoName(task.repo))
+  await mkdir(dir)
+  await git(dir, ['init', '-q'])
+  await git(dir, ['fetch', '-q', '--depth=1', '--no-tags', fetchSource(task.repo), task.commit])
+  await git(dir, ['checkout', '-q', '--detach', 'FETCH_HEAD'])
+  await rm(join(dir, '.git', 'FETCH_HEAD'), { force: true })
+  const head = (await git(dir, ['rev-parse', 'HEAD'])).trim()
+  if (head !== task.commit) throw new Error(`checked out ${head}, not ${task.commit}`)
+  const refs = (await git(dir, ['for-each-ref'])).trim()
+  const remotes = (await git(dir, ['remote'])).trim()
+  if (refs || remotes) throw new Error(`workspace has refs or remotes besides HEAD:\n${refs}\n${remotes}`.trim())
+  return { dir, home }
 }
 
 /**
@@ -88,8 +114,13 @@ export async function guardGitInfo(dir: string): Promise<() => Promise<boolean>>
   }
 }
 
-/** A file's bytes, null when nothing is there, or 'other' for a directory, a link or a path through one. */
-type PathState = Buffer | null | 'other'
+interface FileState {
+  content: Buffer
+  mode: number
+}
+
+/** A file's bytes and mode, null when nothing is there, or 'other' for a directory, a link or a path through one. */
+type PathState = FileState | null | 'other'
 
 async function readPath(dir: string, path: string): Promise<PathState> {
   const parts = path.split('/')
@@ -98,21 +129,21 @@ async function readPath(dir: string, path: string): Promise<PathState> {
     current = join(current, part)
     const stat = await lstat(current).catch(() => null)
     if (!stat) return null
-    if (i === parts.length - 1) return stat.isFile() ? readFile(current) : 'other'
+    if (i === parts.length - 1) return stat.isFile() ? { content: await readFile(current), mode: stat.mode & 0o7777 } : 'other'
     if (!stat.isDirectory()) return 'other'
   }
   return null
 }
 
 const sameState = (a: PathState, b: PathState): boolean =>
-  a === b || (a instanceof Buffer && b instanceof Buffer && a.equals(b))
+  a === b || (a !== null && b !== null && a !== 'other' && b !== 'other' && a.mode === b.mode && a.content.equals(b.content))
 
 /**
- * Writes `content` at `path`, or removes what is there when it is null. Anything in the way,
+ * Writes `file` at `path` with its mode, or removes what is there when it is null. Anything in the way,
  * such as a link or a file where a parent directory belongs, is replaced, so nothing is
  * written outside `dir`. Directories left empty by a removal are removed too.
  */
-async function writePath(dir: string, path: string, content: Buffer | null): Promise<void> {
+async function writePath(dir: string, path: string, content: FileState | null): Promise<void> {
   const parts = path.split('/')
   let current = dir
   for (const part of parts.slice(0, -1)) {
@@ -126,7 +157,8 @@ async function writePath(dir: string, path: string, content: Buffer | null): Pro
   const file = join(dir, path)
   if (content !== null) {
     await rm(file, { recursive: true, force: true })
-    await writeFile(file, content)
+    await writeFile(file, content.content)
+    await chmod(file, content.mode)
     return
   }
   await rm(file, { recursive: true, force: true })
@@ -140,7 +172,7 @@ async function writePath(dir: string, path: string, content: Buffer | null): Pro
 }
 
 /** What each held-out path holds in the workspace before the harness writes it. */
-export type SavedPaths = Map<string, Buffer | null>
+export type SavedPaths = Map<string, FileState | null>
 
 /** Writes the task's held-out files into the workspace and returns what those paths held before. */
 export async function applyHeldOut(dir: string, task: BenchTask): Promise<SavedPaths> {
@@ -157,7 +189,10 @@ export async function applyHeldOut(dir: string, task: BenchTask): Promise<SavedP
 /** Writes the task's held-out files over whatever is at their paths and returns how many it wrote. */
 export async function overwriteHeldOut(dir: string, task: BenchTask): Promise<number> {
   const paths = task.heldOut ?? []
-  for (const path of paths) await writePath(dir, path, await readFile(join(task.heldOutDir!, path)))
+  for (const path of paths) {
+    const source = join(task.heldOutDir!, path)
+    await writePath(dir, path, { content: await readFile(source), mode: (await stat(source)).mode & 0o7777 })
+  }
   return paths.length
 }
 
