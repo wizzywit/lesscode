@@ -46,6 +46,8 @@ export interface RunResult {
   status: RunStatus
   workspace: string | null
   agentVersion: string | null
+  /** The agent was started; false when the run stopped before it. */
+  agentRan: boolean
   agent: AgentRun
   /** Variables removed from the agent's environment (names only) and whether an API key was set. */
   agentEnv: Omit<AgentEnvironment, 'env'>
@@ -216,6 +218,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     status: 'ok',
     workspace: null,
     agentVersion: ctx.agentVersion,
+    agentRan: false,
     agent: notRun,
     agentEnv: { stripped: ctx.agentEnv.stripped, anthropicApiKeyPresent: ctx.agentEnv.anthropicApiKeyPresent },
     metrics: emptyMetrics(task),
@@ -286,6 +289,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   const restoreGitInfo = await attempt(() => guardGitInfo(dir))
   if (restoreGitInfo === undefined) return stop('measure-error', 'could not save .git/info before the agent')
 
+  result.agentRan = true
   result.agent = await runAgent(ctx.agent, task.prompt, dir, task.timeoutMinutes * 60000, undefined, ctx.agentEnv.env)
 
   if (await attempt(restoreGitInfo)) result.warnings.push('changed .git/info (restored before measuring)')

@@ -25,13 +25,21 @@ const sourceChanged = (r: RunResult): number | null =>
 const docsChanged = (r: RunResult): number | null =>
   r.metrics.size ? r.metrics.size.docs.added + r.metrics.size.docs.deleted : null
 
+/** Runs that stopped before the agent, from results that predate `agentRan`. */
+const STOPPED_BEFORE_AGENT = new Set(['workspace-failed', 'setup-failed'])
+
+const agentRan = (r: RunResult): boolean => r.agentRan ?? !STOPPED_BEFORE_AGENT.has(r.status)
+
+/** Whether the run says something about the agent: it ran, and no container, Docker or API error spoiled it. */
+const countsForPassRate = (r: RunResult): boolean =>
+  agentRan(r) && r.status !== 'infra-error' && r.status !== 'agent-infra-error'
+
 function status(r: RunResult): string {
-  const text = runStatus(r)
+  const text = countsForPassRate(r) ? runStatus(r) : `${r.status} (excluded)`
   return r.tests?.final.at(-1)?.timedOut ? `${text}, test timeout` : text
 }
 
 function runStatus(r: RunResult): string {
-  if (r.status === 'infra-error') return 'infra-error (excluded)'
   if (r.status !== 'agent-failed') return r.status
   const { agent } = r
   const reason = agent.timedOut
@@ -76,10 +84,19 @@ function resultCells(r: RunResult): string[] {
   ]
 }
 
-/** Values from runs with status ok; every other run counts as excluded. */
-function known(results: RunResult[], pick: (r: RunResult) => number | null): { values: number[]; excluded: number } {
+/** Which runs a median or sum uses: every ok run, or the ok runs whose tests passed. */
+type Scope = 'ok' | 'passing'
+
+const inScope = (r: RunResult, scope: Scope): boolean => r.status === 'ok' && (scope === 'ok' || r.metrics.testsPassed)
+
+/** Values from the runs in scope; every other run counts as excluded. */
+function known(
+  results: RunResult[],
+  pick: (r: RunResult) => number | null,
+  scope: Scope,
+): { values: number[]; excluded: number } {
   const values = results
-    .filter((r) => r.status === 'ok')
+    .filter((r) => inScope(r, scope))
     .map(pick)
     .filter((v): v is number => v !== null)
   return { values, excluded: results.length - values.length }
@@ -87,62 +104,83 @@ function known(results: RunResult[], pick: (r: RunResult) => number | null): { v
 
 const marked = (text: string, excluded: number): string => (excluded ? `${text} (${excluded} excluded)` : text)
 
-function medianOf(results: RunResult[], pick: (r: RunResult) => number | null, format = num): string {
-  const { values, excluded } = known(results, pick)
+function medianOf(results: RunResult[], pick: (r: RunResult) => number | null, scope: Scope = 'ok', format = num): string {
+  const { values, excluded } = known(results, pick, scope)
   return marked(format(median(values)), excluded)
 }
 
-function sumOf(results: RunResult[], pick: (r: RunResult) => number | null): string {
-  const { values, excluded } = known(results, pick)
+function sumOf(results: RunResult[], pick: (r: RunResult) => number | null, scope: Scope): string {
+  const { values, excluded } = known(results, pick, scope)
   return marked(values.length ? String(sum(values)) : NA, excluded)
 }
 
-function reuseOf(results: RunResult[], withRate = false): string {
-  const counted = results.filter((r) => r.status === 'ok' && r.metrics.reuseHits !== null)
+function reuseOf(results: RunResult[], scope: Scope, withRate = false): string {
+  const counted = results.filter((r) => inScope(r, scope) && r.metrics.reuseHits !== null)
   const hits = sum(counted.map((r) => r.metrics.reuseHits ?? 0))
   const expected = sum(counted.map((r) => r.metrics.reuseExpected))
   const rate = withRate && expected ? ` (${Math.round((hits / expected) * 100)}%)` : ''
   return marked(counted.length ? `${hits}/${expected}${rate}` : NA, results.length - counted.length)
 }
 
-/** Share of runs that passed; infra-error runs say nothing about the agent and are left out. */
+/** Share of the runs that say something about the agent that passed. */
 function passRate(results: RunResult[]): string {
-  const counted = results.filter((r) => r.status !== 'infra-error')
+  const counted = results.filter(countsForPassRate)
   const rate = counted.length
     ? `${Math.round((counted.filter((r) => r.metrics.testsPassed).length / counted.length) * 100)}%`
     : NA
   return marked(rate, results.length - counted.length)
 }
 
-const infraErrors = (results: RunResult[]): number => results.filter((r) => r.status === 'infra-error').length
+const withStatus = (results: RunResult[], status: RunResult['status']): number =>
+  results.filter((r) => r.status === status).length
+
+/** The sum of every known cost, whatever the run's status. */
+function totalSpend(results: RunResult[]): string {
+  const costs = results.map((r) => r.agent.costUsd).filter((c): c is number => c !== null)
+  const unknown = results.length - costs.length
+  const text = costs.length ? usd(sum(costs)) : NA
+  return unknown ? `${text} (${unknown} unknown)` : text
+}
 
 /** Tasks with held-out tests whose test command failed at base in at least one run. */
 const failToPassTasks = (results: RunResult[]): number =>
   new Set(results.filter((r) => (r.heldOutApplied ?? 0) > 0 && r.metrics.testsPassedAtBase === false).map((r) => r.taskId)).size
 
+/** Size, duplicate, reuse and dependency figures, over all ok runs and over passing runs. */
+const SCOPED_METRICS: [string, (results: RunResult[], scope: Scope) => string][] = [
+  ['Median net source lines', (rs, s) => medianOf(rs, (r) => r.metrics.netSourceLines, s)],
+  ['Median source lines changed', (rs, s) => medianOf(rs, sourceChanged, s)],
+  ['Docs lines changed', (rs, s) => sumOf(rs, docsChanged, s)],
+  ['Duplicated blocks added', (rs, s) => sumOf(rs, (r) => r.metrics.duplicatedBlocksAdded, s)],
+  ['Dependencies added', (rs, s) => sumOf(rs, (r) => r.metrics.dependenciesAdded, s)],
+  ['Dependencies covered by platform', (rs, s) => sumOf(rs, (r) => r.metrics.dependenciesCoveredByPlatform, s)],
+  ['Dependencies missing from registry', (rs, s) => sumOf(rs, (r) => r.metrics.dependenciesMissingFromRegistry, s)],
+  ['Reuse hits', (rs, s) => reuseOf(rs, s)],
+]
+
 function variantTotals(variant: string, results: RunResult[]): string {
   const notOk = results.filter((r) => r.status !== 'ok').length
+  const counted = (scope: Scope): string => String(results.filter((r) => inScope(r, scope)).length)
   return [
     `### ${variant}`,
     '',
-    row(['Metric', 'Value']),
-    row(['---', '---']),
-    row(['Runs', notOk ? `${results.length} (${notOk} not ok)` : String(results.length)]),
-    row(['Pass rate', passRate(results)]),
-    row(['Infra-error runs', String(infraErrors(results))]),
-    row(['Infra retries', String(sum(results.map((r) => r.infraRetries ?? 0)))]),
-    row(['Tests already passing at base', String(results.filter((r) => r.metrics.testsPassedAtBase).length)]),
-    row(['Tasks with fail-to-pass tests', String(failToPassTasks(results))]),
-    row(['Median net source lines', medianOf(results, (r) => r.metrics.netSourceLines)]),
-    row(['Median source lines changed', medianOf(results, sourceChanged)]),
-    row(['Docs lines changed', sumOf(results, docsChanged)]),
-    row(['Duplicated blocks added', sumOf(results, (r) => r.metrics.duplicatedBlocksAdded)]),
-    row(['Dependencies added', sumOf(results, (r) => r.metrics.dependenciesAdded)]),
-    row(['Dependencies covered by platform', sumOf(results, (r) => r.metrics.dependenciesCoveredByPlatform)]),
-    row(['Dependencies missing from registry', sumOf(results, (r) => r.metrics.dependenciesMissingFromRegistry)]),
-    row(['Reuse hits', reuseOf(results)]),
-    row(['Median tokens', medianOf(results, (r) => totalTokens(r.agent.tokens))]),
-    row(['Median cost', medianOf(results, (r) => r.agent.costUsd, usd)]),
+    ...table(['Metric', 'Value'], [
+      row(['Runs', notOk ? `${results.length} (${notOk} not ok)` : String(results.length)]),
+      row(['Pass rate', passRate(results)]),
+      row(['Infra-error runs', String(withStatus(results, 'infra-error'))]),
+      row(['Agent-infra-error runs', String(withStatus(results, 'agent-infra-error'))]),
+      row(['Infra retries', String(sum(results.map((r) => r.infraRetries ?? 0)))]),
+      row(['Tests already passing at base', String(results.filter((r) => r.metrics.testsPassedAtBase).length)]),
+      row(['Tasks with fail-to-pass tests', String(failToPassTasks(results))]),
+      row(['Median tokens', medianOf(results, (r) => totalTokens(r.agent.tokens))]),
+      row(['Median cost', medianOf(results, (r) => r.agent.costUsd, 'ok', usd)]),
+      row(['Total spend', totalSpend(results)]),
+    ]),
+    '',
+    ...table(['Metric', 'All ok runs', 'Passing runs'], [
+      row(['Runs counted', counted('ok'), counted('passing')]),
+      ...SCOPED_METRICS.map(([name, value]) => row([name, value(results, 'ok'), value(results, 'passing')])),
+    ]),
   ].join('\n')
 }
 
@@ -152,15 +190,25 @@ const RESULT_HEADER = [
   'Wall time', 'Warnings',
 ]
 
-const table = (header: string[], rows: string[]): string[] => [row(header), row(header.map(() => '---')), ...rows]
+function table(header: string[], rows: string[]): string[] {
+  return [row(header), row(header.map(() => '---')), ...rows]
+}
 
-const unique = (values: string[]): string[] => [...new Set(values)]
+const unique = <T>(values: T[]): T[] => [...new Set(values)]
 
-function render(header: string[], rows: string[], results: RunResult[], perTask: string[] = []): string {
+/** A warning when one run directory holds results from more than one agent version. */
+function versionWarning(results: RunResult[], run?: string): string[] {
+  const versions = unique(results.map((r) => r.agentVersion).filter((v): v is string => v !== null))
+  if (versions.length < 2) return []
+  return [`Warning: mixed agent versions in ${run === undefined ? 'this run' : `run ${run}`}: ${versions.join(', ')}`, '']
+}
+
+function render(header: string[], rows: string[], results: RunResult[], warnings: string[], perTask: string[] = []): string {
   const variants = unique(results.map((r) => r.variant))
   return [
     '# Benchmark report',
     '',
+    ...warnings,
     'Reuse = proxy: expected helpers newly referenced in source.',
     'Tokens = input + output + cache read + cache creation.',
     '',
@@ -169,15 +217,23 @@ function render(header: string[], rows: string[], results: RunResult[], perTask:
     ...perTask,
     '## Totals per variant',
     '',
-    'Pass rate counts every run except infra-error runs (container or Docker failures, excluded); any other failed run is a failed attempt.',
-    'Medians and sums use only runs with status ok and a known value; "(k excluded)" counts the rest.',
+    'Pass rate counts every run in which the agent ran, except infra-error and agent-infra-error runs (container, Docker or API failures). ' +
+      'Runs that stopped before the agent (workspace-failed, setup-failed, a measure-error or infra-error before the agent) are excluded too. ' +
+      'Any other failed run is a failed attempt. "(excluded)" in the status column marks the runs left out.',
+    'Medians and sums use only runs with status ok and a known value: "All ok runs" uses every such run; ' +
+      'Passing runs: the ok runs whose tests passed. "(k excluded)" counts the variant\'s other runs.',
+    'Total spend sums the known cost of every run, whatever its status; "(k unknown)" counts runs without a cost.',
     '',
     ...variants.map((v) => variantTotals(v, results.filter((r) => r.variant === v)) + '\n'),
+    '### All variants',
+    '',
+    ...table(['Metric', 'Value'], [row(['Runs', String(results.length)]), row(['Total spend', totalSpend(results)])]),
+    '',
   ].join('\n')
 }
 
 export function renderReport(results: RunResult[]): string {
-  return render(RESULT_HEADER, results.map((r) => row(resultCells(r))), results)
+  return render(RESULT_HEADER, results.map((r) => row(resultCells(r))), results, versionWarning(results))
 }
 
 function acrossRuns(results: RunResult[]): string[] {
@@ -191,23 +247,33 @@ function acrossRuns(results: RunResult[]): string[] {
         variant,
         String(runs.length),
         passRate(runs),
-        String(infraErrors(runs)),
-        medianOf(runs, sourceChanged),
-        medianOf(runs, (r) => r.metrics.duplicatedBlocksAdded),
-        reuseOf(runs, true),
-        medianOf(runs, (r) => r.agent.costUsd, usd),
+        String(withStatus(runs, 'infra-error')),
+        String(runs.filter((r) => inScope(r, 'passing')).length),
+        medianOf(runs, sourceChanged, 'passing'),
+        medianOf(runs, (r) => r.metrics.duplicatedBlocksAdded, 'passing'),
+        reuseOf(runs, 'passing', true),
+        medianOf(runs, (r) => r.agent.costUsd, 'passing', usd),
       ]))
     }
   }
   const header = [
-    'Task', 'Variant', 'Runs', 'Pass rate', 'Infra-error runs', 'Median source changed', 'Median duplicates', 'Reuse hit rate', 'Median cost',
+    'Task', 'Variant', 'Runs', 'Pass rate', 'Infra-error runs', 'Passing runs', 'Median source changed', 'Median duplicates',
+    'Reuse hit rate', 'Median cost',
   ]
-  return ['## Per task, across runs', '', ...table(header, rows), '']
+  return [
+    '## Per task, across runs',
+    '',
+    'Per task, the medians use passing runs only (ok runs whose tests passed); "(k excluded)" counts the other runs.',
+    '',
+    ...table(header, rows),
+    '',
+  ]
 }
 
 /** One row per run and result, a summary per task and variant across runs, and totals over all runs. */
 export function renderMultiRunReport(runs: { run: string; results: RunResult[] }[]): string {
   const rows = runs.flatMap(({ run, results }) => results.map((r) => row([run, ...resultCells(r)])))
   const all = runs.flatMap((r) => r.results)
-  return render(['Run', ...RESULT_HEADER], rows, all, acrossRuns(all))
+  const warnings = runs.flatMap(({ run, results }) => versionWarning(results, run))
+  return render(['Run', ...RESULT_HEADER], rows, all, warnings, acrossRuns(all))
 }

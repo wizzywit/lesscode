@@ -169,6 +169,7 @@ describe('runBench', () => {
     config.agent = { command: [process.execPath, FAKE, 'json'] }
     const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
     expect(result.status).toBe('ok')
+    expect(result.agentRan).toBe(true)
     expect(result.metrics.testsPassed).toBe(true)
     expect(result.metrics.testCommandPassed).toBe(true)
     expect(result.metrics.testsPassedAtBase).toBe(true)
@@ -223,6 +224,7 @@ describe('runBench', () => {
     const dir = await runBench(config, { task: 't2', variant: 'a' })
     const result = await read(dir, 't2.a.json')
     expect(result.status).toBe('setup-failed')
+    expect(result.agentRan).toBe(false)
     expect(result.agent).toMatchObject({ exitCode: null, timedOut: false, durationMs: 0, tokens: null, costUsd: null })
     expect(result.errors.join('\n')).toContain('setup "exit 1" exited with 1')
     expect(result.metrics).toMatchObject(nulls)

@@ -29,6 +29,8 @@ function result(over: {
   heldOut?: number
   infraRetries?: number
   testTimedOut?: boolean
+  agentRan?: boolean
+  agentVersion?: string | null
 }): RunResult {
   const added = over.added ?? 10
   const deleted = over.deleted ?? 0
@@ -39,7 +41,8 @@ function result(over: {
     startedAt: '2026-12-01T00:00:00.000Z',
     status: over.status ?? 'ok',
     workspace: '/tmp/pcb-ws/ws-x/repo',
-    agentVersion: '1.0.0',
+    agentVersion: over.agentVersion === undefined ? '1.0.0' : over.agentVersion,
+    agentRan: over.agentRan ?? !['workspace-failed', 'setup-failed'].includes(over.status ?? 'ok'),
     agent: {
       exitCode: over.exitCode === undefined ? 0 : over.exitCode,
       signal: over.signal ?? null,
@@ -104,7 +107,63 @@ describe('renderReport', () => {
     expect(md).toMatch(/Median source lines changed \| 20 \(1 excluded\) \|/)
     expect(md).toContain('| c | baseline | infra-error (excluded) | no |')
     expect(md).toMatch(/Runs \| 3 \(1 not ok\) \|/)
-    expect(md).toContain('Pass rate counts every run except infra-error runs')
+    expect(md).toContain('Pass rate counts every run in which the agent ran, except infra-error and agent-infra-error runs')
+  })
+
+  it('excludes runs in which the agent never ran and agent-infra-error runs from the pass rate', () => {
+    const old = result({ task: 'h', status: 'setup-failed', passed: false, measured: false }) as Partial<RunResult>
+    delete old.agentRan
+    const md = renderReport([
+      result({ task: 'a', passed: true }),
+      failed({ task: 'b' }),
+      result({ task: 'c', status: 'setup-failed', passed: false, measured: false, agentRan: false }),
+      result({ task: 'd', status: 'workspace-failed', passed: false, measured: false, agentRan: false }),
+      result({ task: 'e', status: 'measure-error', passed: false, measured: false, agentRan: false }),
+      result({ task: 'f', status: 'agent-infra-error', passed: false, isError: true }),
+      result({ task: 'g', status: 'measure-error', passed: false }),
+      old as RunResult,
+    ])
+    expect(md).toMatch(/Pass rate \| 33% \(5 excluded\) \|/)
+    expect(md).toContain('| c | baseline | setup-failed (excluded) |')
+    expect(md).toContain('| e | baseline | measure-error (excluded) |')
+    expect(md).toContain('| f | baseline | agent-infra-error (excluded) |')
+    expect(md).toContain('| g | baseline | measure-error | no |')
+    expect(md).toMatch(/Agent-infra-error runs \| 1 \|/)
+  })
+
+  it('shows medians and sums over all ok runs and over passing runs', () => {
+    const md = renderReport([
+      result({ task: 'a', passed: true, added: 10, dup: 1, hits: 1, deps: 1 }),
+      result({ task: 'b', passed: true, added: 20, dup: 2, hits: 2, deps: 0 }),
+      result({ task: 'c', passed: false, added: 100, dup: 5, hits: 0, deps: 4 }),
+      failed({ task: 'd', added: 1000 }),
+    ])
+    expect(md).toContain('| Metric | All ok runs | Passing runs |')
+    expect(md).toContain('| Runs counted | 3 | 2 |')
+    expect(md).toContain('| Median net source lines | 20 (1 excluded) | 15 (2 excluded) |')
+    expect(md).toContain('| Duplicated blocks added | 8 (1 excluded) | 3 (2 excluded) |')
+    expect(md).toContain('| Dependencies added | 5 (1 excluded) | 1 (2 excluded) |')
+    expect(md).toContain('| Reuse hits | 3/6 (1 excluded) | 3/4 (2 excluded) |')
+    expect(md).toContain('Passing runs: the ok runs whose tests passed.')
+  })
+
+  it('sums the known cost of every run per variant and overall', () => {
+    const md = renderReport([
+      result({ task: 'a', cost: 0.5 }),
+      result({ task: 'b', cost: null }),
+      failed({ task: 'c', cost: 9 }),
+      result({ task: 'd', variant: 'v2', cost: 0.25 }),
+    ])
+    expect(md).toMatch(/### baseline[\s\S]*\| Total spend \| \$9\.50 \(1 unknown\) \|[\s\S]*### v2/)
+    expect(md).toMatch(/### v2[\s\S]*\| Total spend \| \$0\.25 \|/)
+    expect(md).toMatch(/### All variants[\s\S]*\| Total spend \| \$9\.75 \(1 unknown\) \|/)
+  })
+
+  it('flags mixed agent versions within a run', () => {
+    expect(renderReport([result({ agentVersion: '1.0.0' }), result({ agentVersion: '1.0.1' })])).toContain(
+      'Warning: mixed agent versions in this run: 1.0.0, 1.0.1',
+    )
+    expect(renderReport([result({}), result({})])).not.toContain('mixed agent versions')
   })
 
   it('shows n/a as pass rate when every run is an infra-error', () => {
@@ -134,7 +193,7 @@ describe('renderReport', () => {
     expect(md).toContain('| b | baseline | agent-failed (exit 3) |')
     expect(md).toContain('| c | baseline | agent-failed (is_error) |')
     expect(md).toContain('| d | baseline | agent-failed (did not start) |')
-    expect(md).toContain('| e | baseline | setup-failed |')
+    expect(md).toContain('| e | baseline | setup-failed (excluded) |')
     expect(md).toContain('| f | baseline | agent-failed (killed by signal SIGKILL) |')
   })
 
@@ -226,7 +285,7 @@ describe('renderReport', () => {
 
   it('shows n/a for a run that was not measured', () => {
     const md = renderReport([result({ task: 'a', status: 'workspace-failed', passed: false, measured: false, dup: null, deps: null, covered: null, missing: null, hits: null })])
-    expect(md).toMatch(/\| a \| baseline \| workspace-failed \| no \| no \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a\/2 \|/)
+    expect(md).toMatch(/\| a \| baseline \| workspace-failed \(excluded\) \| no \| no \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a\/2 \|/)
     expect(md).toMatch(/Median net source lines \| n\/a \(1 excluded\) \|/)
   })
 
@@ -273,14 +332,27 @@ describe('renderMultiRunReport', () => {
     expect(md).toContain('| r3 | a | baseline | agent-failed (exit 1) |')
   })
 
-  it('summarizes each task and variant across runs', () => {
-    const md = renderMultiRunReport(runs)
+  it('summarizes each task and variant across runs, with medians over passing runs', () => {
+    const md = renderMultiRunReport([
+      ...runs,
+      { run: 'r4', results: [result({ task: 'a', passed: false, added: 500, dup: 9, hits: 0, cost: 5 })] },
+    ])
     expect(md).toContain('## Per task, across runs')
     expect(md).toContain(
-      '| Task | Variant | Runs | Pass rate | Infra-error runs | Median source changed | Median duplicates | Reuse hit rate | Median cost |',
+      '| Task | Variant | Runs | Pass rate | Infra-error runs | Passing runs | Median source changed | Median duplicates | Reuse hit rate | Median cost |',
     )
-    expect(md).toContain('| a | baseline | 3 | 67% | 0 | 15 (1 excluded) | 2 (1 excluded) | 3/4 (75%) (1 excluded) | $0.30 (1 excluded) |')
-    expect(md).toContain('| b | baseline | 2 | 50% | 0 |')
+    expect(md).toContain('| a | baseline | 4 | 50% | 0 | 2 | 15 (2 excluded) | 2 (2 excluded) | 3/4 (75%) (2 excluded) | $0.30 (2 excluded) |')
+    expect(md).toContain('| b | baseline | 2 | 50% | 0 | 1 |')
+    expect(md).toContain('Per task, the medians use passing runs only')
+  })
+
+  it('flags mixed agent versions per run', () => {
+    const md = renderMultiRunReport([
+      { run: 'r1', results: [result({ agentVersion: '1.0.0' }), result({ agentVersion: '2.0.0' })] },
+      { run: 'r2', results: [result({ agentVersion: '3.0.0' })] },
+    ])
+    expect(md).toContain('Warning: mixed agent versions in run r1: 1.0.0, 2.0.0')
+    expect(md).not.toContain('in run r2')
   })
 
   it('counts infra-error runs and infra retries per variant and per task', () => {
@@ -297,7 +369,7 @@ describe('renderMultiRunReport', () => {
     expect(md).toMatch(/Infra-error runs \| 1 \|/)
     expect(md).toMatch(/Infra retries \| 3 \|/)
     expect(md).toContain('| Task | Variant | Runs | Pass rate | Infra-error runs |')
-    expect(md).toContain('| a | baseline | 3 | 100% (1 excluded) | 1 |')
+    expect(md).toContain('| a | baseline | 3 | 100% (1 excluded) | 1 | 2 |')
   })
 
   it('computes the totals per variant over all runs', () => {
