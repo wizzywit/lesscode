@@ -52,6 +52,12 @@ A task's `test` must fail at the pinned commit with its held-out tests applied, 
 
 The harness applies the held-out files for the base test run, puts those paths back to their base content (or deletes them) before the agent starts, and writes them again over whatever the agent left there before the final test run. What the agent writes at a held-out path is not counted in its size, and a warning names the path. A task whose held-out tests already pass at base gets the warning "held-out tests already pass at base: task is not fail-to-pass", and the report counts only fail-to-pass tasks in "Tasks with fail-to-pass tests".
 
+Rules for held-out tests, because the agent works in the same workspace the base test run used:
+
+- No snapshot assertions, unless the `.snap` file is itself listed in `heldOut`. Tests run with `CI=true`, so a missing snapshot fails rather than being written, but a snapshot the base run could write would show the agent the expected output.
+- Do not depend on upstream history. The workspace holds only the pinned commit, with no history, tags or remote, so later commits are neither available to the tests nor visible to the agent. A test that needs them will fail.
+- Keep test names and file names neutral. Caches the base run leaves behind, such as `node_modules/.vite`, may record test names and paths, and the agent can read them.
+
 ### Validating a task without agent runs
 
 1. Check every `task.json` and held-out file:

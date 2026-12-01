@@ -41,13 +41,13 @@ pnpm bench report <runDir> [<runDir>...] [--out <file>]
 
 ### Isolation
 
-Every measurement is taken so the agent cannot hide work from it, and the harness's own environment cannot change it:
+The harness closes the ways it knows of for the agent to hide work from the measurements, or for the harness's own environment to change them:
 
-- Each run gets a fresh clone in a temporary directory whose path names no variant, so the agent cannot tell which variant it is.
+- Each run gets its own checkout in a temporary directory whose path names no variant, so the agent cannot tell which variant it is. Only the pinned commit is fetched, without history, tags or a remote, so the agent cannot read later upstream changes.
 - `claude` runs with `--setting-sources project,local`, `--strict-mcp-config` and `--no-session-persistence`, so the user's own settings, MCP servers and session history do not reach the agent. The target repository's own CLAUDE.md and AGENTS.md still apply.
 - git runs without the user's global or system config, hooks, sparse checkout or inherited `GIT_*` variables. Every child process (agent, setup, tests, jscpd) starts without the variables that point git at another repository, index or config.
 - The diff and the dependency check read a fresh index of the whole workspace, so skip-worktree, assume-unchanged and sparse-checkout flags cannot hide edits. `.git/info` is restored before measuring.
-- Held-out tests are applied only for the test runs. The agent never sees them, and what it writes at their paths is not counted.
+- Held-out tests are on disk only during the two test runs, which run with `CI=true` so a missing snapshot fails instead of being written. The held-out files are removed before the agent starts, and what the agent writes at their paths is not counted. Files the base test run leaves behind, such as caches, stay in the workspace, so they can still hint at the held-out tests; see the task rules in [bench/README.md](bench/README.md).
 
 ### Cost
 
