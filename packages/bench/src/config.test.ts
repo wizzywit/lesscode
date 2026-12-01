@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 import { parseBenchConfig } from './config.ts'
 
@@ -32,5 +33,17 @@ describe('parseBenchConfig', () => {
     [{ ...valid, model: 5 }, 'model'],
   ])('rejects %j naming %s', (raw, field) => {
     expect(() => parseBenchConfig(raw, 'cfg.json')).toThrow(`cfg.json: "${field}"`)
+  })
+})
+
+describe('bench.config.json', () => {
+  it('runs an isolated Claude on the chosen model', async () => {
+    const raw: unknown = JSON.parse(await readFile(new URL('../../../bench.config.json', import.meta.url), 'utf8'))
+    const config = parseBenchConfig(raw)
+    expect(config.model).toBe('claude-sonnet-5-5')
+    expect(config.agent.command).toEqual([
+      'claude', '-p', '--output-format', 'json', '--permission-mode', 'acceptEdits',
+      '--setting-sources', 'project,local', '--strict-mcp-config', '--no-session-persistence',
+    ])
   })
 })
