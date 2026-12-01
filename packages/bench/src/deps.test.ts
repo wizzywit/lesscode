@@ -36,6 +36,24 @@ async function repo(files: Record<string, string>): Promise<{ dir: string; base:
 }
 
 describe('addedDependencies', () => {
+  it('does not count a dependency another base manifest already declares', async () => {
+    const { dir, base } = await repo({
+      'packages/a/package.json': manifest({ x: '1' }),
+      'packages/b/package.json': manifest({}),
+    })
+    await write(dir, 'packages/b/package.json', manifest({ x: '1' }))
+    expect(await addedDependencies(dir, base)).toEqual([])
+  })
+
+  it('counts a brand-new dependency in a workspace', async () => {
+    const { dir, base } = await repo({
+      'packages/a/package.json': manifest({ x: '1' }),
+      'packages/b/package.json': manifest({}),
+    })
+    await write(dir, 'packages/b/package.json', manifest({ y: '1' }))
+    expect(await addedDependencies(dir, base)).toEqual([{ name: 'y', dev: false, manifest: 'packages/b/package.json', spec: '1' }])
+  })
+
   it('finds a dependency added to an existing manifest', async () => {
     const { dir, base } = await repo({ 'package.json': manifest({ a: '1' }) })
     await write(dir, 'package.json', manifest({ a: '1', b: '2' }))

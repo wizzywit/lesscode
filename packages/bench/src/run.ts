@@ -40,6 +40,13 @@ export interface RunResult {
   errors: string[]
 }
 
+const TEST_CACHES = ['node_modules/.vite/vitest', 'node_modules/.vitest', 'node_modules/.cache/jest', '.jest-cache']
+
+/** Test runners record the test paths they ran; the agent must not read them. */
+async function clearTestCaches(dir: string): Promise<void> {
+  for (const path of TEST_CACHES) await rm(join(dir, path), { recursive: true, force: true })
+}
+
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 const emptyMetrics = (task: BenchTask): RunMetrics => ({
@@ -168,6 +175,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   if (task.heldOut?.length && metrics.testsPassedAtBase) {
     result.warnings.push('held-out tests already pass at base: task is not fail-to-pass')
   }
+  await attempt(() => clearTestCaches(dir))
   if ((await attempt(() => restorePaths(dir, heldOutBase))) === undefined) {
     return stop('measure-error', 'could not remove the held-out files before the agent')
   }

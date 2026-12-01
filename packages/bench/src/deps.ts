@@ -56,10 +56,23 @@ async function movedFromDeleted(dir: string, baseCommit: string, deleted: string
   return names
 }
 
+/** Every dependency name any manifest in the base tree declares. */
+async function baseDeclared(dir: string, baseCommit: string): Promise<Set<string>> {
+  const names = new Set<string>()
+  const listing = await git(dir, ['ls-tree', '-r', '--name-only', '-z', baseCommit])
+  for (const path of listing.split('\0').filter(isManifestPath)) {
+    const manifest = parseManifest(await git(dir, ['show', `${baseCommit}:${path}`]).catch(() => ''))
+    if (!manifest) continue
+    for (const [name] of [...entries(manifest.dependencies), ...entries(manifest.devDependencies)]) names.add(name)
+  }
+  return names
+}
+
 export async function addedDependencies(dir: string, baseCommit: string): Promise<AddedDependency[]> {
   const added: AddedDependency[] = []
   const { changed, deleted } = await changedManifests(dir, baseCommit)
   const movedNames = await movedFromDeleted(dir, baseCommit, deleted)
+  const declaredAtBase = await baseDeclared(dir, baseCommit)
   for (const path of changed) {
     let after: Manifest | null
     try {
@@ -79,11 +92,10 @@ export async function addedDependencies(dir: string, baseCommit: string): Promis
     } catch {
       existedAtBase = false
     }
-    const known = new Set(
-      existedAtBase
-        ? [...entries(before.dependencies), ...entries(before.devDependencies)].map(([n]) => n)
-        : [...movedNames],
-    )
+    const known = new Set([
+      ...declaredAtBase,
+      ...(existedAtBase ? [] : movedNames),
+    ])
     for (const [field, dev] of [['dependencies', false], ['devDependencies', true]] as const) {
       for (const [name, spec] of entries(after[field])) {
         if (!known.has(name)) added.push({ name, dev, manifest: path, spec })

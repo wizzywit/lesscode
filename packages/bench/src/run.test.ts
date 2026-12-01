@@ -432,6 +432,19 @@ describe('runBench', () => {
     expect(result.warnings.join('\n')).toContain('tests/check.sh')
   })
 
+  it('clears test-runner caches after the base test run so the agent cannot read them', async () => {
+    config.keepWorkspaces = true
+    await writeHeldOutTask(
+      't11c',
+      { 'tests/check.sh': 'mkdir -p node_modules/.vite/vitest/x && echo {} > node_modules/.vite/vitest/x/results.json\nexit 1\n' },
+      { test: 'sh tests/check.sh' },
+    )
+    config.agent = { command: [process.execPath, FAKE, 'probe-cache'] }
+    const dir = await runBench(config, { task: 't11c', variant: 'a' })
+    const patch = await readFile(join(dir, 't11c.a.patch'), 'utf8')
+    expect(patch).toContain('sawCache = false')
+  })
+
   it('restores a held-out path to its base content before the agent', async () => {
     config.keepWorkspaces = true
     await writeHeldOutTask('t12', { 'a.txt': 'held\n' }, { test: 'grep -q held a.txt' })
