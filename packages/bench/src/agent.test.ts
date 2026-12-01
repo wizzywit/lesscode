@@ -69,7 +69,9 @@ describe('runAgent', () => {
   })
 
   it('records the API error status and the result text', async () => {
-    const run = await runAgent(fake('rate-limit'), 'do it', cwd, 10_000)
+    const dir = await mkdtemp(join(tmpdir(), 'bench-agent-'))
+    dirs.push(dir)
+    const run = await runAgent(fake('rate-limit'), 'do it', dir, 10_000)
     expect(run.apiErrorStatus).toBe(429)
     expect(run.resultText).toContain('rate_limit_error')
   })
