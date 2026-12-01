@@ -49,6 +49,7 @@ describe('bench.config.json', () => {
     expect(config.model).toBe('claude-sonnet-5-5')
     expect(config.agent.command).toEqual([
       'claude', '-p', '--output-format', 'json', '--permission-mode', 'acceptEdits',
+      '--disallowedTools', 'WebFetch,WebSearch',
       '--setting-sources', 'project,local', '--strict-mcp-config', '--no-session-persistence',
     ])
   })

@@ -640,6 +640,7 @@ describe('runBench', () => {
     const dir = await runBench(config, { task: 't1', variant: 'a' })
     const result = await read(dir, 't1.a.json')
     expect(result.status).toBe('ok')
+    expect(result.workspace).toBeNull()
     expect(await readdir(join(process.env.TMPDIR!, 'pcb-ws'))).toEqual([])
     expect(await readFile(join(dir, 't1.a.patch'), 'utf8')).toContain('agent-out.ts')
   })
@@ -712,6 +713,67 @@ describe('runBench', () => {
     const result = await read(await runBench(config, { task: 't17', variant: 'a' }), 't17.a.json')
     expect(result.status).toBe('ok')
     expect(await readdir(root)).toEqual(['ws-kept'])
+  })
+
+  describe('selection and order', () => {
+    it('rejects a task filter that matches nothing and lists the task ids', async () => {
+      await expect(runBench(config, { task: 'nope' })).rejects.toThrow('no task "nope"; valid task ids: t1, t2')
+    })
+
+    it('rejects a variant filter that matches nothing and lists the variant names', async () => {
+      await expect(runBench(config, { variant: 'zz' })).rejects.toThrow('no variant "zz"; valid variants: a, b')
+    })
+
+    it('alternates the variant order from one task to the next', { timeout: 30_000 }, async () => {
+      const logged: string[] = []
+      const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => void logged.push(args.join(' ')))
+      config.agent = { command: [process.execPath, FAKE, 'edit'] }
+      try {
+        await runBench(config)
+      } finally {
+        spy.mockRestore()
+      }
+      const finished = logged.filter((l) => /^t\d [ab] /.test(l)).map((l) => l.split(' ').slice(0, 2).join(' '))
+      expect(finished).toEqual(['t1 a', 't1 b', 't2 b', 't2 a'])
+    })
+  })
+
+  describe('reference mode', () => {
+    const PATCH = [
+      'diff --git a/agent-out.ts b/agent-out.ts',
+      'new file mode 100644',
+      'index 0000000..1111111',
+      '--- /dev/null',
+      '+++ b/agent-out.ts',
+      '@@ -0,0 +1 @@',
+      '+export const x = 1',
+      '',
+    ].join('\n')
+
+    it('applies the reference patch instead of running the agent', async () => {
+      await writeHeldOutTask('t50', { 'check.sh': 'test -f agent-out.ts\n' }, { test: 'sh check.sh' })
+      await writeFile(join(base, 'tasks', 't50', 'reference.patch'), PATCH)
+      config.agent = { command: [join(base, 'no-such-agent')] }
+      const dir = await runBench(config, { task: 't50', variant: 'a', reference: true })
+      expect(basename(dir)).toMatch(/-reference$/)
+      const result = await read(dir, 't50.a.json')
+      expect(result.status).toBe('ok')
+      expect(result.metrics.testsPassedAtBase).toBe(false)
+      expect(result.metrics.testsPassed).toBe(true)
+      expect(result.agentCommand).toEqual(['git', 'apply', join(base, 'tasks', 't50', 'reference.patch')])
+      expect(result.agentVersion).toBe('reference')
+      expect(result.agent.tokens).toBeNull()
+      expect(await readFile(join(dir, 't50.a.patch'), 'utf8')).toContain('agent-out.ts')
+    })
+
+    it('fails the run when the reference patch does not apply', async () => {
+      await writeTask('t51', {}, commit, join(base, 'repo'))
+      await writeFile(join(base, 'tasks', 't51', 'reference.patch'), PATCH.replace('/dev/null', 'a/missing.ts').replace('new file mode 100644\n', ''))
+      const result = await read(await runBench(config, { task: 't51', variant: 'a', reference: true }), 't51.a.json')
+      expect(result.status).toBe('agent-failed')
+      expect(result.metrics.testsPassed).toBe(false)
+      expect(result.agent.rawOutput).toContain('apply')
+    })
   })
 
   describe('agent infrastructure errors', () => {

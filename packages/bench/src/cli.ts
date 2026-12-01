@@ -8,7 +8,7 @@ import { parseBenchConfig } from './config.ts'
 import { type RunResult, runBench } from './run.ts'
 
 const USAGE = `Usage:
-  bench run [--task <id>] [--variant <name>] [--config <path>]
+  bench run [--task <id>] [--variant <name>] [--config <path>] [--reference]
   bench report <runDir> [<runDir>...] [--out <file>]`
 
 async function readResults(runDir: string): Promise<RunResult[]> {
@@ -43,6 +43,7 @@ async function main(argv: string[]): Promise<number> {
       variant: { type: 'string' },
       config: { type: 'string', default: 'bench.config.json' },
       out: { type: 'string' },
+      reference: { type: 'boolean' },
     },
   })
   const [command, ...runDirs] = positionals
@@ -55,7 +56,7 @@ async function main(argv: string[]): Promise<number> {
       throw new Error(`${values.config}: ${message(err)}`)
     }
     const config = parseBenchConfig(raw, values.config)
-    console.log(await runBench(config, { task: values.task, variant: values.variant }))
+    console.log(await runBench(config, { task: values.task, variant: values.variant, reference: values.reference }))
     return 0
   }
   if (command === 'report' && runDirs.length) {

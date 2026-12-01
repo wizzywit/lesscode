@@ -166,7 +166,7 @@ async function writeTestLog(runDir: string, result: RunResult, phase: 'base' | '
     const note = Buffer.from(`[log truncated: first ${bytes.length - LOG_LIMIT_BYTES} bytes and this line dropped]\n`)
     bytes = Buffer.concat([note, bytes.subarray(bytes.length - LOG_LIMIT_BYTES + note.length)])
   }
-  await writeFile(join(runDir, `${result.taskId}.${result.variant}.${phase}-test.log`), bytes)
+  await writeFile(`${resultStem(runDir, result)}.${phase}-test.log`, bytes)
 }
 
 async function runSetup(cmd: string, cwd: string): Promise<void> {
@@ -207,14 +207,29 @@ async function dependencyMetrics(
   }
 }
 
-async function writeResult(runDir: string, result: RunResult, patch: string): Promise<void> {
-  const stem = join(runDir, `${result.taskId}.${result.variant}`)
+const resultStem = (runDir: string, result: RunResult): string => join(runDir, `${result.taskId}.${result.variant}`)
+
+async function writeResult(runDir: string, result: RunResult, patch: string | null): Promise<void> {
+  const stem = resultStem(runDir, result)
   await writeFile(`${stem}.json`, JSON.stringify(result, null, 2) + '\n')
-  await writeFile(`${stem}.patch`, patch)
+  if (patch !== null) await writeFile(`${stem}.patch`, patch)
+}
+
+/** Applies the task's reference solution in place of an agent; a patch that does not apply is a failed run. */
+async function applyReference(patch: string, dir: string): Promise<AgentRun> {
+  const start = Date.now()
+  try {
+    await git(dir, ['apply', patch])
+    return { ...notRun, exitCode: 0, isError: false, durationMs: Date.now() - start }
+  } catch (err) {
+    return { ...notRun, exitCode: 1, durationMs: Date.now() - start, rawOutput: message(err) }
+  }
 }
 
 interface RunContext {
   agent: AgentConfig
+  /** In reference mode, the folder that holds each task's `reference.patch`; null otherwise. */
+  referenceTasksDir: string | null
   model: string | null
   harnessCommit: string | null
   agentEnv: AgentEnvironment
@@ -230,6 +245,7 @@ interface Outcome {
 }
 
 async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promise<Outcome> {
+  const reference = ctx.referenceTasksDir === null ? null : resolve(ctx.referenceTasksDir, task.id, 'reference.patch')
   const result: RunResult = {
     taskId: task.id,
     variant: variant.name,
@@ -238,7 +254,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     workspace: null,
     agentVersion: ctx.agentVersion,
     model: ctx.model,
-    agentCommand: ctx.agent.command,
+    agentCommand: reference === null ? ctx.agent.command : ['git', 'apply', reference],
     variantSetup: variant.setup ?? null,
     harnessCommit: ctx.harnessCommit,
     agentRan: false,
@@ -315,7 +331,9 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   if (restoreGitConfig === undefined) return stop('measure-error', 'could not save .git/config before the agent')
 
   result.agentRan = true
-  result.agent = await runAgent(ctx.agent, task.prompt, dir, task.timeoutMinutes * 60000, undefined, ctx.agentEnv.env)
+  result.agent = reference === null
+    ? await runAgent(ctx.agent, task.prompt, dir, task.timeoutMinutes * 60000, undefined, ctx.agentEnv.env)
+    : await applyReference(reference, dir)
 
   if (await attempt(restoreGitInfo)) result.warnings.push('changed .git/info (restored before measuring)')
   if (await attempt(restoreGitConfig)) result.warnings.push('changed .git/config (restored before measuring)')
@@ -375,8 +393,11 @@ function progressLine({ taskId, variant, status, metrics, agent }: RunResult): s
   return `${taskId} ${variant} ${status} ${metrics.testsPassed ? 'yes' : 'no'} ${cost}`
 }
 
-/** Deletes the workspace of an ok run; a run that is not ok keeps it for inspection. */
-async function cleanUp({ result, home }: Outcome, keep: boolean): Promise<void> {
+/**
+ * Deletes the workspace of an ok run and rewrites its result without the workspace path; a run
+ * that is not ok keeps it for inspection.
+ */
+async function cleanUp({ result, home }: Outcome, keep: boolean, runDir: string): Promise<void> {
   if (home === null) return
   const name = `${result.taskId}.${result.variant}`
   if (result.status !== 'ok') {
@@ -388,16 +409,35 @@ async function cleanUp({ result, home }: Outcome, keep: boolean): Promise<void> 
     await rm(home, { recursive: true, force: true })
   } catch (err) {
     console.error(`could not delete workspace ${name}: ${message(err)}`)
+    return
   }
+  result.workspace = null
+  await writeResult(runDir, result, null)
 }
 
-export async function runBench(
-  config: BenchConfig,
-  filter: { task?: string; variant?: string } = {},
-): Promise<string> {
-  const tasks = (await loadTasks(config.tasksDir)).filter((t) => !filter.task || t.id === filter.task)
-  const variants = config.variants.filter((v) => !filter.variant || v.name === filter.variant)
-  const runId = new Date().toISOString().replace(/[:.]/g, '-')
+export interface RunOptions {
+  task?: string
+  variant?: string
+  /** Applies each task's `reference.patch` instead of running the agent; costs no tokens. */
+  reference?: boolean
+}
+
+/**
+ * Runs every selected task with every selected variant. The variant order alternates from one
+ * task to the next, so prompt-cache warmth does not favour one variant.
+ */
+export async function runBench(config: BenchConfig, options: RunOptions = {}): Promise<string> {
+  const allTasks = await loadTasks(config.tasksDir)
+  const tasks = allTasks.filter((t) => !options.task || t.id === options.task)
+  if (!tasks.length) {
+    throw new Error(`no task "${options.task}"; valid task ids: ${allTasks.map((t) => t.id).join(', ')}`)
+  }
+  const variants = config.variants.filter((v) => !options.variant || v.name === options.variant)
+  if (!variants.length) {
+    throw new Error(`no variant "${options.variant}"; valid variants: ${config.variants.map((v) => v.name).join(', ')}`)
+  }
+  const reference = options.reference === true
+  const runId = new Date().toISOString().replace(/[:.]/g, '-') + (reference ? '-reference' : '')
   const runDir = resolve(config.resultsDir, runId)
   await mkdir(runDir, { recursive: true })
   const workspaceRoot = join(tmpdir(), 'pcb-ws')
@@ -405,18 +445,19 @@ export async function runBench(
   const command = config.model ? [...config.agent.command, '--model', config.model] : config.agent.command
   const ctx: RunContext = {
     agent: { command },
-    model: config.model ?? null,
+    referenceTasksDir: reference ? config.tasksDir : null,
+    model: reference ? null : config.model ?? null,
     harnessCommit: await harnessCommit(),
     agentEnv: agentEnvironment(),
-    agentVersion: await agentVersion(config.agent.command),
+    agentVersion: reference ? 'reference' : await agentVersion(config.agent.command),
     runDir,
     workspaceRoot,
   }
   let infraStreak = 0
-  for (const task of tasks) {
-    for (const variant of variants) {
+  for (const [index, task] of tasks.entries()) {
+    for (const variant of index % 2 ? [...variants].reverse() : variants) {
       const outcome = await runOne(ctx, task, variant)
-      await cleanUp(outcome, config.keepWorkspaces === true)
+      await cleanUp(outcome, config.keepWorkspaces === true, runDir)
       console.error(progressLine(outcome.result))
       infraStreak = outcome.result.status === 'agent-infra-error' ? infraStreak + 1 : 0
       if (infraStreak >= AGENT_INFRA_STREAK_LIMIT) {

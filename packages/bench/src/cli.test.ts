@@ -62,6 +62,38 @@ afterEach(async () => {
   await rm(base, { recursive: true, force: true })
 })
 
+describe('bench run', () => {
+  it('runs the reference solutions with --reference', { timeout: 30_000 }, async () => {
+    const git = (...args: string[]) =>
+      run('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: join(base, 'repo') })
+    await mkdir(join(base, 'repo'))
+    await git('init', '-q')
+    await writeFile(join(base, 'repo', 'a.txt'), 'one\n')
+    await git('add', '-A')
+    await git('commit', '-q', '-m', 'first')
+    const commit = (await git('rev-parse', 'HEAD')).stdout.trim()
+    await mkdir(join(base, 'tasks', 'x1'), { recursive: true })
+    const task = { id: 'x1', repo: join(base, 'repo'), commit, prompt: 'p', test: 'test -f b.txt', expectedReuse: [] }
+    await writeFile(join(base, 'tasks', 'x1', 'task.json'), JSON.stringify(task))
+    await writeFile(
+      join(base, 'tasks', 'x1', 'reference.patch'),
+      'diff --git a/b.txt b/b.txt\nnew file mode 100644\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+two\n',
+    )
+    const config = { tasksDir: 'tasks', resultsDir: 'results', agent: { command: ['no-such-agent'] }, variants: [{ name: 'baseline' }] }
+    await writeFile(join(base, 'bench.json'), JSON.stringify(config))
+    const out = await run(process.execPath, [CLI, 'run', '--reference', '--config', 'bench.json'], {
+      cwd: base,
+      env: { ...process.env, TMPDIR: base },
+    })
+    const dir = out.stdout.trim()
+    expect(dir).toMatch(/-reference$/)
+    const result = JSON.parse(await readFile(join(dir, 'x1.baseline.json'), 'utf8')) as RunResult
+    expect(result.status).toBe('ok')
+    expect(result.metrics.testsPassed).toBe(true)
+    expect(out.stderr).toContain('x1 baseline ok yes n/a')
+  })
+})
+
 describe('bench report', () => {
   it('writes report.md into a single run directory and prints it', async () => {
     const dir = await runDir('r1', ['a'])
