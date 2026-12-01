@@ -268,9 +268,12 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     errors: [],
   }
   let home: string | null = null
+  /** The base test output, held in memory until the agent has finished: no held-out output is on disk while it runs. */
+  let baseLog: string | null = null
   const stop = async (status: RunStatus, err: unknown): Promise<Outcome> => {
     result.status = status
     result.errors.push(message(err))
+    if (baseLog !== null) await writeTestLog(ctx.runDir, result, 'base', baseLog)
     await writeResult(ctx.runDir, result, '')
     return { result, home }
   }
@@ -308,7 +311,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   const atBase = await runTestsRetrying(task.test, dir)
   result.infraRetries += atBase.retries
   result.tests.base = atBase.records
-  await writeTestLog(ctx.runDir, result, 'base', atBase.log)
+  baseLog = atBase.log
   if (atBase.infraError) {
     return stop('infra-error', 'the base test run failed with a container or Docker error twice: the agent was not run')
   }
@@ -335,6 +338,8 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     ? await runAgent(ctx.agent, task.prompt, dir, task.timeoutMinutes * 60000, undefined, ctx.agentEnv.env)
     : await applyReference(reference, dir)
 
+  await writeTestLog(ctx.runDir, result, 'base', baseLog)
+  baseLog = null
   if (await attempt(restoreGitInfo)) result.warnings.push('changed .git/info (restored before measuring)')
   if (await attempt(restoreGitConfig)) result.warnings.push('changed .git/config (restored before measuring)')
   const agentWrote = await attempt(() => restorePaths(dir, heldOutBase))
@@ -454,8 +459,9 @@ export async function runBench(config: BenchConfig, options: RunOptions = {}): P
     workspaceRoot,
   }
   let infraStreak = 0
-  for (const [index, task] of tasks.entries()) {
-    for (const variant of index % 2 ? [...variants].reverse() : variants) {
+  for (const task of tasks) {
+    // The parity comes from the task's place in the full sorted list, so a task's order is fixed by its id.
+    for (const variant of allTasks.indexOf(task) % 2 ? [...variants].reverse() : variants) {
       const outcome = await runOne(ctx, task, variant)
       await cleanUp(outcome, config.keepWorkspaces === true, runDir)
       console.error(progressLine(outcome.result))

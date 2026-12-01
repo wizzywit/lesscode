@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 const [mode] = process.argv.slice(2)
 
 if (mode === 'json') {
@@ -38,6 +38,16 @@ if (mode === 'json') {
     result: 'API Error: Request rejected (429) · rate_limit_error',
     usage: { input_tokens: 1, output_tokens: 0 },
   }))
+} else if (mode === 'list-logs') {
+  const found = []
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(`${d}/${e.name}`)
+      else if (e.name.endsWith('-test.log')) found.push(e.name)
+    }
+  }
+  walk(process.argv[3])
+  writeFileSync('agent-out.ts', `export const logs = ${JSON.stringify(found.sort())}\n`)
 } else if (mode === 'env') {
   console.log(JSON.stringify(Object.keys(process.env).sort()))
 } else if (mode === 'edit-dep-twice') {

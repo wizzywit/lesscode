@@ -127,6 +127,17 @@ const fn = (name: string): string =>
   '  return a\n}\n'
 
 describe('runBench', () => {
+  it('takes the variant order from the task index in the full task list, not the filtered one', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await runBench(config, { task: 't2' })
+      const order = spy.mock.calls.map((c) => String(c[0]).match(/^workspace t2\.(\w+):/)?.[1]).filter(Boolean)
+      expect(order).toEqual(['b', 'a'])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('records a timed-out run as a failed attempt with its measurements', async () => {
     const dir = await runBench(config, { task: 't1', variant: 'a' })
     const result = await read(dir, 't1.a.json')
@@ -832,6 +843,26 @@ describe('runBench', () => {
       expect(result.tests.final).toEqual([{ exitCode: 0, timedOut: false, durationMs: expect.any(Number), infra: false }])
       expect(await readFile(join(dir, 't30.a.base-test.log'), 'utf8')).toContain('run in UTC')
       expect(await readFile(join(dir, 't30.a.final-test.log'), 'utf8')).toContain('run in UTC')
+    })
+
+    it('writes the base test log only after the agent has finished', async () => {
+      await writeTask('t33', { test: 'echo base-output; exit 1' }, commit, join(base, 'repo'))
+      config.agent = { command: [process.execPath, FAKE, 'list-logs', config.resultsDir] }
+      const dir = await runBench(config, { task: 't33', variant: 'a' })
+      const seen = await readFile(join(dir, 't33.a.patch'), 'utf8')
+      expect(seen).toContain('export const logs = []')
+      expect(await readFile(join(dir, 't33.a.base-test.log'), 'utf8')).toContain('base-output')
+    })
+
+    it('writes the base test log when the run stops before the agent', async () => {
+      const ports = 'echo "Timed out after 60 seconds waiting for container ports to be bound" >&2; exit 1'
+      await writeTask('t34', { test: ports }, commit, join(base, 'repo'))
+      config.agent = { command: [process.execPath, FAKE, 'edit'] }
+      const dir = await runBench(config, { task: 't34', variant: 'a' })
+      const result = await read(dir, 't34.a.json')
+      expect(result.status).toBe('infra-error')
+      expect(result.agentRan).toBe(false)
+      expect(await readFile(join(dir, 't34.a.base-test.log'), 'utf8')).toContain('container ports')
     })
 
     it('records the retry of a test run that failed with an infrastructure error', async () => {

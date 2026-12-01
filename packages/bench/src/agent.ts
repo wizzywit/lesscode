@@ -74,7 +74,8 @@ export function isAgentInfraError(agent: AgentRun): boolean {
 
 /** Variables kept for the agent although their names match a stripped prefix: they carry its login. */
 const AGENT_AUTH = new Set(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX'])
-const AGENT_STRIPPED = new Set(['MAX_THINKING_TOKENS', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'ANTHROPIC_BASE_URL'])
+const AGENT_STRIPPED = new Set(['MAX_THINKING_TOKENS', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'ANTHROPIC_BASE_URL', 'CLAUDECODE'])
+const AGENT_STRIPPED_PATTERN = /^ANTHROPIC_DEFAULT_.+_MODEL$/
 
 export interface AgentEnvironment {
   env: NodeJS.ProcessEnv
@@ -91,7 +92,7 @@ export function agentEnvironment(base: NodeJS.ProcessEnv = inheritedEnv()): Agen
   const env: NodeJS.ProcessEnv = {}
   const stripped: string[] = []
   for (const [name, value] of Object.entries(base)) {
-    const strip = !AGENT_AUTH.has(name) && (name.startsWith('CLAUDE_CODE_') || AGENT_STRIPPED.has(name))
+    const strip = !AGENT_AUTH.has(name) && (name.startsWith('CLAUDE_CODE_') || AGENT_STRIPPED.has(name) || AGENT_STRIPPED_PATTERN.test(name))
     if (strip) stripped.push(name)
     else env[name] = value
   }

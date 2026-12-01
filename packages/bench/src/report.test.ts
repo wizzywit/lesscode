@@ -321,6 +321,36 @@ describe('renderReport', () => {
   })
 })
 
+describe('reference runs', () => {
+  const ref = (over: Parameters<typeof result>[0] = {}) => result({ agentVersion: 'reference', ...over })
+
+  it('labels a single-run report of reference results', () => {
+    const md = renderReport([ref({ task: 'a' }), ref({ task: 'b' })])
+    expect(md).toContain(
+      'Reference dry run: each task\'s reference.patch applied in place of an agent; not an agent result.',
+    )
+  })
+
+  it('does not label a report with an agent result', () => {
+    expect(renderReport([ref({ task: 'a' }), result({ task: 'b' })])).not.toContain('Reference dry run')
+    expect(renderReport([result({})])).not.toContain('Reference dry run')
+  })
+
+  it('throws when a multi-run report mixes reference and agent runs, naming the reference directories', () => {
+    expect(() =>
+      renderMultiRunReport([
+        { run: 'run-agent', results: [result({})] },
+        { run: 'run-ref-1', results: [ref()] },
+        { run: 'run-ref-2', results: [ref()] },
+      ]),
+    ).toThrow(/run-ref-1.*run-ref-2/)
+  })
+
+  it('still renders a multi-run report of reference runs only', () => {
+    expect(renderMultiRunReport([{ run: 'r1', results: [ref()] }, { run: 'r2', results: [ref()] }])).toContain('| r1 |')
+  })
+})
+
 describe('renderMultiRunReport', () => {
   const runs = [
     { run: 'r1', results: [result({ task: 'a', added: 10, dup: 1, hits: 1, cost: 0.2 }), result({ task: 'b' })] },
@@ -357,6 +387,20 @@ describe('renderMultiRunReport', () => {
     ])
     expect(md).toContain('Warning: mixed agent versions in run r1: 1.0.0, 2.0.0')
     expect(md).not.toContain('in run r2')
+  })
+
+  it('counts agent-infra-error runs in the per-task Infra-error runs column', () => {
+    const md = renderMultiRunReport([
+      {
+        run: 'r1',
+        results: [
+          result({ task: 'a', status: 'infra-error', passed: false }),
+          result({ task: 'a', status: 'agent-infra-error', passed: false }),
+          result({ task: 'a' }),
+        ],
+      },
+    ])
+    expect(md).toContain('| a | baseline | 3 | 100% (2 excluded) | 2 | 1 |')
   })
 
   it('counts infra-error runs and infra retries per variant and per task', () => {

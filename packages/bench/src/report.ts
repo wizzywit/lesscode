@@ -203,6 +203,12 @@ function versionWarning(results: RunResult[], run?: string): string[] {
   return [`Warning: mixed agent versions in ${run === undefined ? 'this run' : `run ${run}`}: ${versions.join(', ')}`, '']
 }
 
+const REFERENCE_VERSION = 'reference'
+const isReference = (r: RunResult): boolean => r.agentVersion === REFERENCE_VERSION
+
+const REFERENCE_NOTE =
+  "Reference dry run: each task's reference.patch applied in place of an agent; not an agent result."
+
 function render(header: string[], rows: string[], results: RunResult[], warnings: string[], perTask: string[] = []): string {
   const variants = unique(results.map((r) => r.variant))
   return [
@@ -233,7 +239,8 @@ function render(header: string[], rows: string[], results: RunResult[], warnings
 }
 
 export function renderReport(results: RunResult[]): string {
-  return render(RESULT_HEADER, results.map((r) => row(resultCells(r))), results, versionWarning(results))
+  const note = results.length && results.every(isReference) ? [REFERENCE_NOTE, ''] : []
+  return render(RESULT_HEADER, results.map((r) => row(resultCells(r))), results, [...note, ...versionWarning(results)])
 }
 
 function acrossRuns(results: RunResult[]): string[] {
@@ -247,7 +254,7 @@ function acrossRuns(results: RunResult[]): string[] {
         variant,
         String(runs.length),
         passRate(runs),
-        String(withStatus(runs, 'infra-error')),
+        String(withStatus(runs, 'infra-error') + withStatus(runs, 'agent-infra-error')),
         String(runs.filter((r) => inScope(r, 'passing')).length),
         medianOf(runs, sourceChanged, 'passing'),
         medianOf(runs, (r) => r.metrics.duplicatedBlocksAdded, 'passing'),
@@ -272,8 +279,12 @@ function acrossRuns(results: RunResult[]): string[] {
 
 /** One row per run and result, a summary per task and variant across runs, and totals over all runs. */
 export function renderMultiRunReport(runs: { run: string; results: RunResult[] }[]): string {
-  const rows = runs.flatMap(({ run, results }) => results.map((r) => row([run, ...resultCells(r)])))
   const all = runs.flatMap((r) => r.results)
+  if (all.some(isReference) && !all.every(isReference)) {
+    const names = runs.filter(({ results }) => results.some(isReference)).map((r) => r.run)
+    throw new Error(`cannot report reference and agent runs together; reference runs: ${names.join(', ')}`)
+  }
+  const rows = runs.flatMap(({ run, results }) => results.map((r) => row([run, ...resultCells(r)])))
   const warnings = runs.flatMap(({ run, results }) => versionWarning(results, run))
   return render(['Run', ...RESULT_HEADER], rows, all, warnings, acrossRuns(all))
 }

@@ -231,6 +231,22 @@ describe('agentEnvironment', () => {
     expect(anthropicApiKeyPresent).toBe(true)
   })
 
+  it('strips CLAUDECODE and the ANTHROPIC_DEFAULT_*_MODEL variables and records only their names', () => {
+    const { env, stripped } = agentEnvironment({
+      PATH: '/bin',
+      CLAUDECODE: '1-secret-value',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'opus-secret',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'sonnet-secret',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'haiku-secret',
+      ANTHROPIC_DEFAULT_SOMETHING_ELSE: 'kept',
+    })
+    expect(Object.keys(env).sort()).toEqual(['ANTHROPIC_DEFAULT_SOMETHING_ELSE', 'PATH'])
+    expect(stripped).toEqual([
+      'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'CLAUDECODE',
+    ])
+    expect(JSON.stringify(stripped)).not.toContain('secret')
+  })
+
   it('reports a missing API key', () => {
     expect(agentEnvironment({ PATH: '/bin' })).toEqual({ env: { PATH: '/bin' }, stripped: [], anthropicApiKeyPresent: false })
   })
