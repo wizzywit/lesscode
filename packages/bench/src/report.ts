@@ -26,6 +26,7 @@ const docsChanged = (r: RunResult): number | null =>
   r.metrics.size ? r.metrics.size.docs.added + r.metrics.size.docs.deleted : null
 
 function status(r: RunResult): string {
+  if (r.status === 'infra-error') return 'infra-error (excluded)'
   if (r.status !== 'agent-failed') return r.status
   const { agent } = r
   const reason = agent.timedOut
@@ -99,8 +100,14 @@ function reuseOf(results: RunResult[], withRate = false): string {
   return marked(counted.length ? `${hits}/${expected}${rate}` : NA, results.length - counted.length)
 }
 
-const passRate = (results: RunResult[]): string =>
-  `${Math.round((results.filter((r) => r.metrics.testsPassed).length / results.length) * 100)}%`
+/** Share of runs that passed; infra-error runs say nothing about the agent and are left out. */
+function passRate(results: RunResult[]): string {
+  const counted = results.filter((r) => r.status !== 'infra-error')
+  const rate = counted.length
+    ? `${Math.round((counted.filter((r) => r.metrics.testsPassed).length / counted.length) * 100)}%`
+    : NA
+  return marked(rate, results.length - counted.length)
+}
 
 /** Tasks with held-out tests whose test command failed at base in at least one run. */
 const failToPassTasks = (results: RunResult[]): number =>
@@ -153,7 +160,7 @@ function render(header: string[], rows: string[], results: RunResult[], perTask:
     ...perTask,
     '## Totals per variant',
     '',
-    'Pass rate counts every run; a failed run is a failed attempt.',
+    'Pass rate counts every run except infra-error runs (container or Docker failures, excluded); any other failed run is a failed attempt.',
     'Medians and sums use only runs with status ok and a known value; "(k excluded)" counts the rest.',
     '',
     ...variants.map((v) => variantTotals(v, results.filter((r) => r.variant === v)) + '\n'),

@@ -16,6 +16,7 @@ const result = (taskId: string): RunResult => ({
   variant: 'baseline',
   startedAt: '2026-12-01T00:00:00.000Z',
   status: 'ok',
+  infraRetries: 0,
   workspace: null,
   agentVersion: null,
   agent: { exitCode: 0, signal: null, timedOut: false, durationMs: 1000, ...NO_RESULT, rawOutput: '' },

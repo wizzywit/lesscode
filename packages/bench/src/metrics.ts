@@ -70,12 +70,31 @@ export async function countClones(dir: string): Promise<number> {
   }
 }
 
+/** The outcome of one test command run, with the stdout and stderr it printed. */
+export interface TestRun {
+  passed: boolean
+  output: string
+}
+
+/** Output of a failed test run that comes from the container or Docker set-up, not from the code under test. */
+export const INFRA_FAILURE_PATTERNS: readonly RegExp[] = [
+  /Timed out after .* waiting for container ports to be bound/i,
+  /Could not find a working container runtime strategy/i,
+  /connect ECONNREFUSED .*docker\.sock/i,
+  /Cannot connect to the Docker daemon/i,
+]
+
+/** A failed run whose output matches one of the infrastructure patterns. */
+export const isInfraFailure = (run: TestRun): boolean =>
+  !run.passed && INFRA_FAILURE_PATTERNS.some((p) => p.test(run.output))
+
 /**
  * Runs the task's test command with CI=true, so test runners fail on a missing snapshot or a
  * focused test instead of writing or running it.
  */
-export async function runTests(cmd: string, cwd: string, timeoutMs = 600000): Promise<boolean> {
-  return succeeded(await sh(cmd, cwd, timeoutMs, undefined, { ...inheritedEnv(), CI: 'true' }))
+export async function runTests(cmd: string, cwd: string, timeoutMs = 600000): Promise<TestRun> {
+  const result = await sh(cmd, cwd, timeoutMs, undefined, { ...inheritedEnv(), CI: 'true' })
+  return { passed: succeeded(result), output: `${result.stdout}\n${result.stderr}` }
 }
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

@@ -27,6 +27,7 @@ function result(over: {
   measured?: boolean
   warnings?: string[]
   heldOut?: number
+  infraRetries?: number
 }): RunResult {
   const added = over.added ?? 10
   const deleted = over.deleted ?? 0
@@ -70,6 +71,7 @@ function result(over: {
       prCount: 1,
     },
     heldOutApplied: over.heldOut ?? 0,
+    infraRetries: over.infraRetries ?? 0,
     warnings: over.warnings ?? [],
     errors: [],
   }
@@ -83,6 +85,24 @@ describe('renderReport', () => {
     const md = renderReport([result({ task: 'a', passed: true }), failed({ task: 'b' })])
     expect(md).toMatch(/Pass rate \| 50% \|/)
     expect(md).toContain('Pass rate counts every run')
+  })
+
+  it('excludes infra-error runs from the pass rate, medians and sums and shows them as excluded', () => {
+    const md = renderReport([
+      result({ task: 'a', passed: true, added: 10 }),
+      result({ task: 'b', passed: false, added: 30 }),
+      result({ task: 'c', status: 'infra-error', passed: false, added: 500, infraRetries: 1 }),
+    ])
+    expect(md).toMatch(/Pass rate \| 50% \(1 excluded\) \|/)
+    expect(md).toMatch(/Median source lines changed \| 20 \(1 excluded\) \|/)
+    expect(md).toContain('| c | baseline | infra-error (excluded) | no |')
+    expect(md).toMatch(/Runs \| 3 \(1 not ok\) \|/)
+    expect(md).toContain('Pass rate excludes infra-error runs')
+  })
+
+  it('shows n/a as pass rate when every run is an infra-error', () => {
+    const md = renderReport([result({ status: 'infra-error', passed: false })])
+    expect(md).toMatch(/Pass rate \| n\/a \(1 excluded\) \|/)
   })
 
   it('has a row per task and variant with status, reuse and cost', () => {

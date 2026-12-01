@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +13,11 @@ import { captureDiff } from './workspace.ts'
 vi.mock('./metrics.ts', async (original) => {
   const actual = await original<typeof import('./metrics.ts')>()
   return { ...actual, countClones: vi.fn(actual.countClones), runTests: vi.fn(actual.runTests) }
+})
+
+vi.mock('node:fs/promises', async (original) => {
+  const actual = await original<typeof import('node:fs/promises')>()
+  return { ...actual, realpath: vi.fn(actual.realpath) }
 })
 
 vi.mock('./deps.ts', async (original) => {
@@ -285,7 +290,7 @@ describe('runBench', () => {
     })
     vi.mocked(runTests).mockImplementation(async () => {
       order.push('tests')
-      return true
+      return { passed: true, output: '' }
     })
     config.agent = { command: [process.execPath, FAKE, 'edit'] }
     try {
@@ -509,6 +514,32 @@ describe('runBench', () => {
     }
   })
 
+  it('stops before the agent when realpath of a cache path fails with an error other than ENOENT', async () => {
+    config.keepWorkspaces = true
+    await writeHeldOutTask(
+      't11h',
+      { 'tests/check.sh': 'mkdir -p node_modules/.vite/vitest\nexit 1\n' },
+      { test: 'sh tests/check.sh' },
+    )
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    vi.mocked(realpath).mockImplementation((async (path: string, ...rest: []) => {
+      if (String(path).endsWith('node_modules/.vite/vitest')) {
+        throw Object.assign(new Error('EACCES: permission denied, realpath'), { code: 'EACCES' })
+      }
+      return actual.realpath(path, ...rest)
+    }) as typeof realpath)
+    try {
+      const result = await read(await runBench(config, { task: 't11h', variant: 'a' }), 't11h.a.json')
+      expect(result.status).toBe('measure-error')
+      expect(result.agent.exitCode).toBeNull()
+      expect(result.errors.join('\n')).toMatch(/EACCES/)
+    } finally {
+      vi.mocked(realpath).mockReset()
+      vi.mocked(realpath).mockImplementation(actual.realpath)
+    }
+  })
+
   it('proceeds to the agent when there are no test caches at all', async () => {
     config.agent = { command: [process.execPath, FAKE, 'edit'] }
     const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
@@ -634,5 +665,53 @@ describe('runBench', () => {
     const result = await read(await runBench(config, { task: 't17', variant: 'a' }), 't17.a.json')
     expect(result.status).toBe('ok')
     expect(await readdir(root)).toEqual(['ws-kept'])
+  })
+
+  describe('infrastructure failures', () => {
+    const PORTS = 'echo "Timed out after 60 seconds waiting for container ports to be bound" >&2; exit 1'
+
+    it('retries an infra failure once and records an ok run with infraRetries 1', async () => {
+      await writeTask('t20', { test: `if [ -f marker ]; then exit 0; else touch marker; ${PORTS}; fi` }, commit, join(base, 'repo'))
+      config.agent = { command: [process.execPath, FAKE, 'edit'] }
+      const result = await read(await runBench(config, { task: 't20', variant: 'a' }), 't20.a.json')
+      expect(result.status).toBe('ok')
+      expect(result.infraRetries).toBe(1)
+      expect(result.metrics.testsPassedAtBase).toBe(true)
+      expect(result.metrics.testsPassed).toBe(true)
+    })
+
+    it('records infra-error when the retry of the final run also fails with infra', async () => {
+      await writeTask(
+        't21',
+        { test: `echo x >> count; if [ "$(wc -l < count)" -le 1 ]; then exit 0; else ${PORTS}; fi` },
+        commit,
+        join(base, 'repo'),
+      )
+      config.agent = { command: [process.execPath, FAKE, 'edit'] }
+      const result = await read(await runBench(config, { task: 't21', variant: 'a' }), 't21.a.json')
+      expect(result.status).toBe('infra-error')
+      expect(result.infraRetries).toBe(1)
+      expect(result.metrics.testsPassed).toBe(false)
+      expect(result.agent.exitCode).toBe(0)
+    })
+
+    it('records infra-error and skips the agent when the base run fails with infra twice', async () => {
+      await writeTask('t22', { test: PORTS }, commit, join(base, 'repo'))
+      config.agent = { command: [process.execPath, FAKE, 'edit'] }
+      const result = await read(await runBench(config, { task: 't22', variant: 'a' }), 't22.a.json')
+      expect(result.status).toBe('infra-error')
+      expect(result.infraRetries).toBe(1)
+      expect(result.metrics.testsPassed).toBe(false)
+      expect(result.agent.exitCode).toBeNull()
+    })
+
+    it('does not retry an ordinary assertion failure', async () => {
+      await writeTask('t23', { test: 'echo x >> calls; echo "AssertionError: nope" >&2; exit 1' }, commit, join(base, 'repo'))
+      config.agent = { command: [process.execPath, FAKE, 'edit'] }
+      const result = await read(await runBench(config, { task: 't23', variant: 'a' }), 't23.a.json')
+      expect(result.infraRetries).toBe(0)
+      expect(result.status).toBe('ok')
+      expect(result.metrics.testsPassed).toBe(false)
+    })
   })
 })

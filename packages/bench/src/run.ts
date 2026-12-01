@@ -6,7 +6,7 @@ import { type AgentConfig, type AgentRun, NO_RESULT, runAgent } from './agent.ts
 import type { BenchConfig, Variant } from './config.ts'
 import { addedDependencies, missingFromRegistry, platformCovered, registryName, trustedScopes } from './deps.ts'
 import { exec, failure, sh, succeeded } from './exec.ts'
-import { countClones, diffWarnings, reuseHits, type RunMetrics, runTests } from './metrics.ts'
+import { countClones, diffWarnings, isInfraFailure, reuseHits, type RunMetrics, runTests } from './metrics.ts'
 import { type BenchTask, loadTasks } from './task.ts'
 import {
   applyHeldOut, captureDiff, guardGitInfo, overwriteHeldOut, prepareWorkspace, restorePaths, type SavedPaths, snapshotTree,
@@ -20,8 +20,10 @@ const VERSION_TIMEOUT_MS = 30000
 /**
  * `agent-failed`: the agent could not start, exited non-zero, timed out or reported an error.
  * `measure-error`: the agent finished but a measurement failed; see `errors`.
+ * `infra-error`: a test run failed with a container or Docker error twice; the run says nothing about the agent.
  */
-export type RunStatus = 'ok' | 'workspace-failed' | 'setup-failed' | 'agent-failed' | 'measure-error'
+export type RunStatus =
+  | 'ok' | 'workspace-failed' | 'setup-failed' | 'agent-failed' | 'measure-error' | 'infra-error'
 
 export interface RunResult {
   taskId: string
@@ -34,6 +36,8 @@ export interface RunResult {
   metrics: RunMetrics
   /** Held-out files written for the final test run; 0 when the task has none. */
   heldOutApplied: number
+  /** Test runs repeated because they failed with an infrastructure error. */
+  infraRetries: number
   /** Changes that can hide work from the metrics or change what the tests check. */
   warnings: string[]
   /** Errors from the harness itself: workspace, setup and measurement failures. */
@@ -61,7 +65,10 @@ async function clearTestCaches(dir: string): Promise<string[]> {
     }
     if (skip === '') continue
     if (skip === null) {
-      const real = await realpath(join(dir, path)).catch(() => null)
+      const real = await realpath(join(dir, path)).catch((err: NodeJS.ErrnoException) => {
+        if (err.code === 'ENOENT') return null
+        throw err
+      })
       if (real === null || !real.startsWith(root + sep)) skip = `${path}: resolves outside the workspace`
     }
     if (skip) { warnings.push(`test cache not cleared (symlink safety): ${skip}`); continue }
@@ -93,6 +100,21 @@ const notRun: AgentRun = { exitCode: null, signal: null, timedOut: false, durati
 
 export const agentFailed = (agent: AgentRun): boolean =>
   agent.exitCode !== 0 || agent.timedOut || agent.isError === true
+
+interface CheckedTests {
+  passed: boolean
+  /** Both tries failed with an infrastructure error. */
+  infraError: boolean
+  retries: number
+}
+
+/** Runs the test command; a run that fails with an infrastructure error is repeated once. */
+async function runTestsRetrying(cmd: string, cwd: string): Promise<CheckedTests> {
+  const first = await runTests(cmd, cwd)
+  if (!isInfraFailure(first)) return { passed: first.passed, infraError: false, retries: 0 }
+  const second = await runTests(cmd, cwd)
+  return { passed: second.passed, infraError: isInfraFailure(second), retries: 1 }
+}
 
 async function runSetup(cmd: string, cwd: string): Promise<void> {
   const result = await sh(cmd, cwd, SETUP_TIMEOUT_MS)
@@ -153,6 +175,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     agent: notRun,
     metrics: emptyMetrics(task),
     heldOutApplied: 0,
+    infraRetries: 0,
     warnings: [],
     errors: [],
   }
@@ -194,7 +217,12 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     }
   }
 
-  metrics.testsPassedAtBase = await runTests(task.test, dir)
+  const atBase = await runTestsRetrying(task.test, dir)
+  result.infraRetries += atBase.retries
+  if (atBase.infraError) {
+    return stop('infra-error', 'the base test run failed with a container or Docker error twice: the agent was not run')
+  }
+  metrics.testsPassedAtBase = atBase.passed
   if (task.heldOut?.length && metrics.testsPassedAtBase) {
     result.warnings.push('held-out tests already pass at base: task is not fail-to-pass')
   }
@@ -232,16 +260,21 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   if (clonesBefore !== undefined && clonesAfter !== undefined) {
     metrics.duplicatedBlocksAdded = clonesAfter - clonesBefore
   }
+  let infraError = false
   result.heldOutApplied = (await attempt(() => overwriteHeldOut(dir, task))) ?? 0
   const heldOutCount = task.heldOut?.length ?? 0
   if (heldOutCount && (agentWrote === undefined || result.heldOutApplied !== heldOutCount)) {
     errors.push('held-out files could not be written back: the final test run was skipped')
   } else {
-    metrics.testCommandPassed = await runTests(task.test, dir)
-    metrics.testsPassed = !agentFailed(result.agent) && metrics.testCommandPassed
+    const final = await runTestsRetrying(task.test, dir)
+    result.infraRetries += final.retries
+    metrics.testCommandPassed = final.passed
+    metrics.testsPassed = !agentFailed(result.agent) && final.passed
+    infraError = final.infraError
   }
 
   if (agentFailed(result.agent)) result.status = 'agent-failed'
+  else if (infraError) result.status = 'infra-error'
   else if (errors.length) result.status = 'measure-error'
   await writeResult(ctx.runDir, result, patch)
   return { result, home }

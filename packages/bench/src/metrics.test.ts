@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
-import { countClones, diffWarnings, reuseHits, runTests } from './metrics.ts'
+import { countClones, diffWarnings, INFRA_FAILURE_PATTERNS, isInfraFailure, reuseHits, runTests } from './metrics.ts'
 
 const dirs: string[] = []
 const tmp = async (): Promise<string> => {
@@ -233,31 +233,64 @@ describe('countClones', () => {
 })
 
 describe('runTests', () => {
+  it('returns the stdout and stderr it captured', async () => {
+    const run = await runTests('echo out; echo err >&2; exit 1', await tmp())
+    expect(run.passed).toBe(false)
+    expect(run.output).toContain('out')
+    expect(run.output).toContain('err')
+  })
+
   it('returns true on exit 0', async () => {
-    expect(await runTests('exit 0', await tmp())).toBe(true)
+    expect((await runTests('exit 0', await tmp())).passed).toBe(true)
   })
 
   it('returns false on non-zero exit', async () => {
-    expect(await runTests('exit 3', await tmp())).toBe(false)
+    expect((await runTests('exit 3', await tmp())).passed).toBe(false)
   })
 
   it('runs in the given directory', async () => {
     const dir = await tmp()
     await writeFile(join(dir, 'marker'), '')
-    expect(await runTests('test -f marker', dir)).toBe(true)
+    expect((await runTests('test -f marker', dir)).passed).toBe(true)
   })
 
   it('returns false when the command exceeds the timeout', async () => {
-    expect(await runTests('sleep 5', await tmp(), 200)).toBe(false)
+    expect((await runTests('sleep 5', await tmp(), 200)).passed).toBe(false)
   })
 
   it('kills the grandchildren of a test command on timeout', { timeout: 15_000 }, async () => {
     const dir = await tmp()
     const start = Date.now()
-    expect(await runTests('sleep 30 & echo $! > child.pid; wait', dir, 300)).toBe(false)
+    expect((await runTests('sleep 30 & echo $! > child.pid; wait', dir, 300)).passed).toBe(false)
     expect(Date.now() - start).toBeLessThan(3000)
     const pid = Number(await readFile(join(dir, 'child.pid'), 'utf8'))
     await new Promise((r) => setTimeout(r, 100))
     expect(() => process.kill(pid, 0)).toThrow()
+  })
+})
+
+describe('isInfraFailure', () => {
+  const samples = [
+    'Timed out after 60000ms waiting for container ports to be bound: 5432',
+    'Could not find a working container runtime strategy',
+    'Error: connect ECONNREFUSED /var/run/docker.sock',
+    'Cannot connect to the Docker daemon at unix:///var/run/docker.sock',
+  ]
+
+  it.each(samples)('matches %s', (output) => {
+    expect(isInfraFailure({ passed: false, output })).toBe(true)
+    expect(isInfraFailure({ passed: false, output: output.toUpperCase() })).toBe(true)
+  })
+
+  it('keeps the patterns in one constant', () => {
+    expect(INFRA_FAILURE_PATTERNS).toHaveLength(4)
+  })
+
+  it('does not match an ordinary assertion failure', () => {
+    expect(isInfraFailure({ passed: false, output: 'AssertionError: expected 1 to be 2' })).toBe(false)
+  })
+
+  it('does not match a passing run, whatever it printed', () => {
+    expect(isInfraFailure({ passed: true, output: samples[0] })).toBe(false)
   })
 })
