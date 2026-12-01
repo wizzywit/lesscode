@@ -1,0 +1,10 @@
+{
+  "id": "beta",
+  "repo": "/abs/path/to/repo",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "prompt": "Add a slugify helper.",
+  "setup": "pnpm install --frozen-lockfile",
+  "test": "pnpm test",
+  "expectedReuse": [{ "symbol": "trim", "from": "src/strings.ts" }],
+  "timeoutMinutes": 10
+}

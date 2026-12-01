@@ -119,6 +119,12 @@ importers:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(vite@8.4.0(@types/node@24.19.2))
 
+  packages/bench:
+    dependencies:
+      '@parsimony/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/core:
     dependencies:
       picomatch:

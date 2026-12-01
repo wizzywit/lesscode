@@ -7,7 +7,7 @@
   "engines": { "node": ">=24.0.0" },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc -p packages/core --noEmit"
+    "typecheck": "tsc -p packages/core --noEmit && tsc -p packages/bench --noEmit"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
