@@ -61,6 +61,8 @@ if (mode === 'json') {
   mkdirSync('tests', { recursive: true })
   writeFileSync('tests/check.sh', 'exit 0\n')
   chmodSync('tests', 0o555)
+} else if (mode === 'edit-docker-test') {
+  writeFileSync('docker.test.ts', "console.log('Cannot connect to the Docker daemon')\n")
 } else if (mode === 'edit-dep') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
   writeFileSync('package.json', '{"dependencies":{"left-pad":"1","@acme/tool":"1","@x/y":"1"}}\n')

@@ -259,10 +259,27 @@ describe('renderMultiRunReport', () => {
     const md = renderMultiRunReport(runs)
     expect(md).toContain('## Per task, across runs')
     expect(md).toContain(
-      '| Task | Variant | Runs | Pass rate | Median source changed | Median duplicates | Reuse hit rate | Median cost |',
+      '| Task | Variant | Runs | Pass rate | Infra-error runs | Median source changed | Median duplicates | Reuse hit rate | Median cost |',
     )
-    expect(md).toContain('| a | baseline | 3 | 67% | 15 (1 excluded) | 2 (1 excluded) | 3/4 (75%) (1 excluded) | $0.30 (1 excluded) |')
-    expect(md).toContain('| b | baseline | 2 | 50% |')
+    expect(md).toContain('| a | baseline | 3 | 67% | 0 | 15 (1 excluded) | 2 (1 excluded) | 3/4 (75%) (1 excluded) | $0.30 (1 excluded) |')
+    expect(md).toContain('| b | baseline | 2 | 50% | 0 |')
+  })
+
+  it('counts infra-error runs and infra retries per variant and per task', () => {
+    const md = renderMultiRunReport([
+      {
+        run: 'r1',
+        results: [
+          result({ task: 'a', status: 'infra-error', passed: false, infraRetries: 1 }),
+          result({ task: 'a', infraRetries: 2 }),
+          { ...result({ task: 'a' }), infraRetries: undefined } as unknown as RunResult,
+        ],
+      },
+    ])
+    expect(md).toMatch(/Infra-error runs \| 1 \|/)
+    expect(md).toMatch(/Infra retries \| 3 \|/)
+    expect(md).toContain('| Task | Variant | Runs | Pass rate | Infra-error runs |')
+    expect(md).toContain('| a | baseline | 3 | 100% (1 excluded) | 1 |')
   })
 
   it('computes the totals per variant over all runs', () => {

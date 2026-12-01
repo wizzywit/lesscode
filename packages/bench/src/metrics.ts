@@ -88,6 +88,9 @@ export const INFRA_FAILURE_PATTERNS: readonly RegExp[] = [
 export const isInfraFailure = (run: TestRun): boolean =>
   !run.passed && INFRA_FAILURE_PATTERNS.some((p) => p.test(run.output))
 
+/** Whether the text (such as the agent's patch) contains any infrastructure failure message. */
+export const hasInfraPattern = (text: string): boolean => INFRA_FAILURE_PATTERNS.some((p) => p.test(text))
+
 /**
  * Runs the task's test command with CI=true, so test runners fail on a missing snapshot or a
  * focused test instead of writing or running it.

@@ -6,7 +6,7 @@ import { type AgentConfig, type AgentRun, NO_RESULT, runAgent } from './agent.ts
 import type { BenchConfig, Variant } from './config.ts'
 import { addedDependencies, missingFromRegistry, platformCovered, registryName, trustedScopes } from './deps.ts'
 import { exec, failure, sh, succeeded } from './exec.ts'
-import { countClones, diffWarnings, isInfraFailure, reuseHits, type RunMetrics, runTests } from './metrics.ts'
+import { countClones, diffWarnings, hasInfraPattern, isInfraFailure, reuseHits, type RunMetrics, runTests } from './metrics.ts'
 import { type BenchTask, loadTasks } from './task.ts'
 import {
   applyHeldOut, captureDiff, guardGitInfo, overwriteHeldOut, prepareWorkspace, restorePaths, type SavedPaths, snapshotTree,
@@ -271,6 +271,10 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     metrics.testCommandPassed = final.passed
     metrics.testsPassed = !agentFailed(result.agent) && final.passed
     infraError = final.infraError
+    if (infraError && hasInfraPattern(patch)) {
+      infraError = false
+      result.warnings.push("infra pattern found in the agent's patch; treated as a test failure")
+    }
   }
 
   if (agentFailed(result.agent)) result.status = 'agent-failed'

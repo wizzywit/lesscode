@@ -109,6 +109,8 @@ function passRate(results: RunResult[]): string {
   return marked(rate, results.length - counted.length)
 }
 
+const infraErrors = (results: RunResult[]): number => results.filter((r) => r.status === 'infra-error').length
+
 /** Tasks with held-out tests whose test command failed at base in at least one run. */
 const failToPassTasks = (results: RunResult[]): number =>
   new Set(results.filter((r) => (r.heldOutApplied ?? 0) > 0 && r.metrics.testsPassedAtBase === false).map((r) => r.taskId)).size
@@ -122,6 +124,8 @@ function variantTotals(variant: string, results: RunResult[]): string {
     row(['---', '---']),
     row(['Runs', notOk ? `${results.length} (${notOk} not ok)` : String(results.length)]),
     row(['Pass rate', passRate(results)]),
+    row(['Infra-error runs', String(infraErrors(results))]),
+    row(['Infra retries', String(sum(results.map((r) => r.infraRetries ?? 0)))]),
     row(['Tests already passing at base', String(results.filter((r) => r.metrics.testsPassedAtBase).length)]),
     row(['Tasks with fail-to-pass tests', String(failToPassTasks(results))]),
     row(['Median net source lines', medianOf(results, (r) => r.metrics.netSourceLines)]),
@@ -182,6 +186,7 @@ function acrossRuns(results: RunResult[]): string[] {
         variant,
         String(runs.length),
         passRate(runs),
+        String(infraErrors(runs)),
         medianOf(runs, sourceChanged),
         medianOf(runs, (r) => r.metrics.duplicatedBlocksAdded),
         reuseOf(runs, true),
@@ -190,7 +195,7 @@ function acrossRuns(results: RunResult[]): string[] {
     }
   }
   const header = [
-    'Task', 'Variant', 'Runs', 'Pass rate', 'Median source changed', 'Median duplicates', 'Reuse hit rate', 'Median cost',
+    'Task', 'Variant', 'Runs', 'Pass rate', 'Infra-error runs', 'Median source changed', 'Median duplicates', 'Reuse hit rate', 'Median cost',
   ]
   return ['## Per task, across runs', '', ...table(header, rows), '']
 }

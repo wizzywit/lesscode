@@ -705,6 +705,34 @@ describe('runBench', () => {
       expect(result.agent.exitCode).toBeNull()
     })
 
+    it('treats an infra pattern in the agent patch as a test failure', async () => {
+      await writeTask(
+        't24',
+        { test: 'if [ -f docker.test.ts ]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; else exit 0; fi' },
+        commit,
+        join(base, 'repo'),
+      )
+      config.agent = { command: [process.execPath, FAKE, 'edit-docker-test'] }
+      const result = await read(await runBench(config, { task: 't24', variant: 'a' }), 't24.a.json')
+      expect(result.status).toBe('ok')
+      expect(result.metrics.testsPassed).toBe(false)
+      expect(result.warnings).toContain("infra pattern found in the agent's patch; treated as a test failure")
+    })
+
+    it('keeps agent-failed when the agent fails and the final run fails with infra twice', async () => {
+      await writeTask(
+        't25',
+        { test: `echo x >> count; if [ "$(wc -l < count)" -le 1 ]; then exit 0; else ${PORTS}; fi` },
+        commit,
+        join(base, 'repo'),
+      )
+      config.agent = { command: [process.execPath, FAKE, 'crash'] }
+      const result = await read(await runBench(config, { task: 't25', variant: 'a' }), 't25.a.json')
+      expect(result.agent.exitCode).toBe(3)
+      expect(result.status).toBe('agent-failed')
+      expect(result.infraRetries).toBe(1)
+    })
+
     it('does not retry an ordinary assertion failure', async () => {
       await writeTask('t23', { test: 'echo x >> calls; echo "AssertionError: nope" >&2; exit 1' }, commit, join(base, 'repo'))
       config.agent = { command: [process.execPath, FAKE, 'edit'] }
