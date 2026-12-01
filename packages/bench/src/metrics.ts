@@ -1,14 +1,11 @@
-import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { promisify } from 'node:util'
+import { dirname, join, resolve } from 'node:path'
 import type { SizeCount } from '@parsimony/core'
-import { sh, succeeded } from './exec.ts'
+import { exec, failure, sh, succeeded } from './exec.ts'
 import type { BenchTask } from './task.ts'
 
-const run = promisify(execFile)
 const require = createRequire(import.meta.url)
 
 export interface RunMetrics {
@@ -33,22 +30,32 @@ function jscpdBin(): string {
   return join(dirname(pkgPath), bin)
 }
 
+const JSCPD_TIMEOUT_MS = 600000
+
+/**
+ * Counts clones with the harness's own settings: an empty config file, a neutral working
+ * directory and HOME, so no project, working-directory or user-level setting changes the count.
+ */
 export async function countClones(dir: string): Promise<number> {
   const out = await mkdtemp(join(tmpdir(), 'bench-jscpd-'))
   try {
-    await run(
+    const config = join(out, 'jscpd.json')
+    await writeFile(config, '{}\n')
+    const result = await exec(
       process.execPath,
       [
         jscpdBin(),
+        '--config', config,
         '--format', 'typescript,tsx',
         '--reporters', 'json',
         '--ignore', '**/node_modules/**,**/.git/**',
         '--output', out,
         '--silent',
-        dir,
+        resolve(dir),
       ],
-      { maxBuffer: 64 * 1024 * 1024 },
+      { cwd: out, timeoutMs: JSCPD_TIMEOUT_MS, env: { ...process.env, HOME: out, XDG_CONFIG_HOME: out } },
     )
+    if (!succeeded(result)) throw new Error(failure('jscpd', result))
     const report = JSON.parse(await readFile(join(out, 'jscpd-report.json'), 'utf8')) as {
       statistics?: { total?: { clones?: number } }
     }

@@ -88,6 +88,39 @@ describe('countClones', () => {
     expect(await countClones(dir)).toBe(0)
   })
 
+  it('ignores jscpd config in the process working directory', async () => {
+    const dir = await tmp()
+    await writeFile(join(dir, 'a.ts'), fn('f'))
+    await writeFile(join(dir, 'b.ts'), fn('f'))
+    const cwd = await tmp()
+    await writeFile(join(cwd, '.jscpd.json'), '{"minTokens": 1000}')
+    await writeFile(join(cwd, 'package.json'), '{"jscpd": {"minTokens": 1000}}')
+    const original = process.cwd()
+    process.chdir(cwd)
+    try {
+      expect(await countClones(dir)).toBe(1)
+    } finally {
+      process.chdir(original)
+    }
+  })
+
+  it('ignores the user global gitignore', async () => {
+    const dir = await tmp()
+    await promisify(execFile)('git', ['init', '-q'], { cwd: dir })
+    await writeFile(join(dir, 'a.ts'), fn('f'))
+    await writeFile(join(dir, 'b.ts'), fn('f'))
+    const home = await tmp()
+    await writeFile(join(home, 'ignore'), 'b.ts\n')
+    await writeFile(join(home, '.gitconfig'), `[core]\n\texcludesFile = ${join(home, 'ignore')}\n`)
+    const original = process.env.HOME
+    process.env.HOME = home
+    try {
+      expect(await countClones(dir)).toBe(1)
+    } finally {
+      process.env.HOME = original
+    }
+  })
+
   it('returns 0 when there are no ts files', async () => {
     const dir = await tmp()
     await writeFile(join(dir, 'readme.md'), 'hello\n')
