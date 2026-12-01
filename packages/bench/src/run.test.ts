@@ -391,6 +391,51 @@ describe('runBench', () => {
     expect(metrics.dependenciesMissingNames).toEqual(['@x/y'])
   })
 
+  it('counts a dependency added to two manifests once', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'edit-dep-twice'] }
+    const { metrics } = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(metrics.dependenciesAdded).toBe(1)
+  })
+
+  it('warns when the agent changes the scripts of a package.json', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'edit-scripts'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.warnings).toContain('changed scripts in package.json')
+  })
+
+  it('does not warn about scripts when only dependencies change', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'edit-dep'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.warnings.join('\n')).not.toContain('scripts')
+  })
+
+  it('restores .git/config before measuring and warns', async () => {
+    config.keepWorkspaces = true
+    config.agent = { command: [process.execPath, FAKE, 'edit-git-config'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.warnings).toContain('changed .git/config (restored before measuring)')
+    expect(await readFile(join(result.workspace!, '.git', 'config'), 'utf8')).not.toContain('elsewhere')
+    expect(result.metrics.size?.source.added).toBe(1)
+  })
+
+  it('records the model, agent command, variant setup and harness commit', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    config.model = 'test-model'
+    config.variants = [{ name: 'a', setup: 'true' }]
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.model).toBe('test-model')
+    expect(result.agentCommand).toEqual([process.execPath, FAKE, 'edit', '--model', 'test-model'])
+    expect(result.variantSetup).toBe('true')
+    expect(result.harnessCommit).toMatch(/^[0-9a-f]{40}$/)
+  })
+
+  it('records null model and variant setup when none is configured', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.model).toBeNull()
+    expect(result.variantSetup).toBeNull()
+  })
+
   it('records null when the registry check fails', async () => {
     vi.mocked(missingFromRegistry).mockResolvedValueOnce(null)
     config.agent = { command: [process.execPath, FAKE, 'edit-dep'] }

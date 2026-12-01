@@ -1,19 +1,20 @@
 import { lstat, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { countNumstat } from '@parsimony/core'
 import {
   type AgentConfig, type AgentEnvironment, type AgentRun, agentEnvironment, isAgentInfraError, NO_RESULT, runAgent,
 } from './agent.ts'
 import type { BenchConfig, Variant } from './config.ts'
-import { addedDependencies, missingFromRegistry, platformCovered, registryName, trustedScopes } from './deps.ts'
-import { exec, failure, message, sh, succeeded } from './exec.ts'
+import { addedDependencies, changedScripts, missingFromRegistry, platformCovered, registryName, trustedScopes } from './deps.ts'
+import { exec, failure, git, message, sh, succeeded } from './exec.ts'
 import {
   countClones, diffWarnings, hasInfraPattern, isInfraFailure, reuseHits, type RunMetrics, runTests, type TestRun,
 } from './metrics.ts'
 import { type BenchTask, loadTasks } from './task.ts'
 import {
-  applyHeldOut, captureDiff, guardGitInfo, overwriteHeldOut, prepareWorkspace, restorePaths, type SavedPaths, snapshotTree,
+  applyHeldOut, captureDiff, guardGitConfig, guardGitInfo, overwriteHeldOut, prepareWorkspace, restorePaths, type SavedPaths, snapshotTree,
 } from './workspace.ts'
 
 export type { BenchConfig, Variant } from './config.ts'
@@ -46,6 +47,13 @@ export interface RunResult {
   status: RunStatus
   workspace: string | null
   agentVersion: string | null
+  /** The configured model, passed as `--model`. */
+  model: string | null
+  /** The agent command as run, without the prompt. */
+  agentCommand: string[]
+  variantSetup: string | null
+  /** The parsimony commit the harness ran from, or null when it is not a git checkout. */
+  harnessCommit: string | null
   /** The agent was started; false when the run stopped before it. */
   agentRan: boolean
   agent: AgentRun
@@ -171,6 +179,15 @@ async function agentVersion(command: string[]): Promise<string | null> {
   return succeeded(result) ? result.stdout.trim() || null : null
 }
 
+/** The commit of the parsimony checkout this harness runs from. */
+async function harnessCommit(): Promise<string | null> {
+  try {
+    return (await git(fileURLToPath(new URL('.', import.meta.url)), ['rev-parse', 'HEAD'])).trim() || null
+  } catch {
+    return null
+  }
+}
+
 async function dependencyMetrics(
   dir: string,
   base: string,
@@ -183,7 +200,7 @@ async function dependencyMetrics(
   ].filter((n) => !scopes.some((s) => n.startsWith(`${s}/`)))
   const missing = await missingFromRegistry(checkable)
   return {
-    dependenciesAdded: added.length,
+    dependenciesAdded: names.length,
     dependenciesCoveredByPlatform: platformCovered(names).length,
     dependenciesMissingFromRegistry: missing?.length ?? null,
     dependenciesMissingNames: missing,
@@ -198,6 +215,8 @@ async function writeResult(runDir: string, result: RunResult, patch: string): Pr
 
 interface RunContext {
   agent: AgentConfig
+  model: string | null
+  harnessCommit: string | null
   agentEnv: AgentEnvironment
   agentVersion: string | null
   runDir: string
@@ -218,6 +237,10 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     status: 'ok',
     workspace: null,
     agentVersion: ctx.agentVersion,
+    model: ctx.model,
+    agentCommand: ctx.agent.command,
+    variantSetup: variant.setup ?? null,
+    harnessCommit: ctx.harnessCommit,
     agentRan: false,
     agent: notRun,
     agentEnv: { stripped: ctx.agentEnv.stripped, anthropicApiKeyPresent: ctx.agentEnv.anthropicApiKeyPresent },
@@ -288,11 +311,14 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   if (base === undefined) return stop('measure-error', 'could not record the workspace before the agent')
   const restoreGitInfo = await attempt(() => guardGitInfo(dir))
   if (restoreGitInfo === undefined) return stop('measure-error', 'could not save .git/info before the agent')
+  const restoreGitConfig = await attempt(() => guardGitConfig(dir))
+  if (restoreGitConfig === undefined) return stop('measure-error', 'could not save .git/config before the agent')
 
   result.agentRan = true
   result.agent = await runAgent(ctx.agent, task.prompt, dir, task.timeoutMinutes * 60000, undefined, ctx.agentEnv.env)
 
   if (await attempt(restoreGitInfo)) result.warnings.push('changed .git/info (restored before measuring)')
+  if (await attempt(restoreGitConfig)) result.warnings.push('changed .git/config (restored before measuring)')
   const agentWrote = await attempt(() => restorePaths(dir, heldOutBase))
   for (const path of agentWrote ?? []) {
     result.warnings.push(`wrote to held-out path ${path} (not counted; replaced by the held-out file)`)
@@ -306,6 +332,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     metrics.netSourceLines = size.source.added - size.source.deleted
     metrics.reuseHits = reuseHits(diff.patch, task.expectedReuse)
     result.warnings.push(...diffWarnings(diff.patch))
+    for (const path of (await attempt(() => changedScripts(dir, base))) ?? []) result.warnings.push(`changed scripts in ${path}`)
     Object.assign(metrics, await attempt(() => dependencyMetrics(dir, base)))
   }
   const clonesAfter = await attempt(() => countClones(dir))
@@ -378,6 +405,8 @@ export async function runBench(
   const command = config.model ? [...config.agent.command, '--model', config.model] : config.agent.command
   const ctx: RunContext = {
     agent: { command },
+    model: config.model ?? null,
+    harnessCommit: await harnessCommit(),
     agentEnv: agentEnvironment(),
     agentVersion: await agentVersion(config.agent.command),
     runDir,

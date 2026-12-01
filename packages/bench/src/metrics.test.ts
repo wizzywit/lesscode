@@ -158,6 +158,12 @@ describe('diffWarnings', () => {
     },
   )
 
+  it.each([
+    'vitest.workspace.ts', 'pkg/vite.config.mts', 'vitest.setup.ts', 'src/setupTests.ts', '.dependency-cruiser.cjs',
+  ])('warns when test config %s changes', (path) => {
+    expect(diffWarnings(file(path, ['+{}']))).toEqual([`changed test config ${path}`])
+  })
+
   it('warns about jscpd:ignore on added lines only', () => {
     expect(diffWarnings(file('src/x.ts', ['+// jscpd:ignore-start']))).toEqual(['added jscpd:ignore in src/x.ts'])
     expect(diffWarnings(file('src/x.ts', ['-// jscpd:ignore-start']))).toEqual([])
@@ -223,6 +229,17 @@ describe('countClones', () => {
     } finally {
       process.env.HOME = original
     }
+  })
+
+  it('does not count clones in test files', async () => {
+    const dir = await tmp()
+    await writeFile(join(dir, 'a.ts'), fn('f'))
+    await writeFile(join(dir, 'a.test.ts'), fn('f'))
+    await mkdir(join(dir, 'pkg', 'tests'), { recursive: true })
+    await writeFile(join(dir, 'pkg', 'tests', 'helpers.ts'), fn('f'))
+    await mkdir(join(dir, '__mocks__'))
+    await writeFile(join(dir, '__mocks__', 'm.ts'), fn('f'))
+    expect(await countClones(dir)).toBe(0)
   })
 
   it('returns 0 when there are no ts files', async () => {

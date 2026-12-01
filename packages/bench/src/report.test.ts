@@ -43,6 +43,10 @@ function result(over: {
     workspace: '/tmp/pcb-ws/ws-x/repo',
     agentVersion: over.agentVersion === undefined ? '1.0.0' : over.agentVersion,
     agentRan: over.agentRan ?? !['workspace-failed', 'setup-failed'].includes(over.status ?? 'ok'),
+    model: null,
+    agentCommand: ['claude'],
+    variantSetup: null,
+    harnessCommit: null,
     agent: {
       exitCode: over.exitCode === undefined ? 0 : over.exitCode,
       signal: over.signal ?? null,

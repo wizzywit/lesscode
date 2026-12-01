@@ -114,6 +114,22 @@ export async function guardGitInfo(dir: string): Promise<() => Promise<boolean>>
   }
 }
 
+/**
+ * Saves `.git/config`, which can point git at another work tree or change what it stages and
+ * diffs. The returned function puts it back and reports whether it had changed.
+ */
+export async function guardGitConfig(dir: string): Promise<() => Promise<boolean>> {
+  const file = join(dir, '.git', 'config')
+  const before = await readFile(file)
+  return async () => {
+    const after = await readFile(file).catch(() => null)
+    if (after?.equals(before)) return false
+    await rm(file, { recursive: true, force: true })
+    await writeFile(file, before)
+    return true
+  }
+}
+
 interface FileState {
   content: Buffer
   mode: number

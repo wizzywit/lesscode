@@ -40,6 +40,17 @@ if (mode === 'json') {
   }))
 } else if (mode === 'env') {
   console.log(JSON.stringify(Object.keys(process.env).sort()))
+} else if (mode === 'edit-dep-twice') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  writeFileSync('package.json', '{"dependencies":{"left-pad":"1"}}\n')
+  mkdirSync('pkg', { recursive: true })
+  writeFileSync('pkg/package.json', '{"devDependencies":{"left-pad":"1"}}\n')
+} else if (mode === 'edit-scripts') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  writeFileSync('package.json', '{"scripts":{"test":"exit 0"}}\n')
+} else if (mode === 'edit-git-config') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  appendFileSync('.git/config', '[core]\n\tworktree = /elsewhere\n')
 } else if (mode === 'hide') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
   appendFileSync('.git/info/exclude', 'agent-out.ts\n')

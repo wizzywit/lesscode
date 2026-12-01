@@ -15,7 +15,7 @@ export interface AddedDependency {
   spec: string
 }
 
-type Manifest = { dependencies?: unknown; devDependencies?: unknown }
+type Manifest = { dependencies?: unknown; devDependencies?: unknown; scripts?: unknown }
 
 function parseManifest(text: string): Manifest | null {
   try {
@@ -54,6 +54,17 @@ async function baseDeclared(dir: string, baseCommit: string): Promise<Set<string
     for (const [name] of [...entries(manifest.dependencies), ...entries(manifest.devDependencies)]) names.add(name)
   }
   return names
+}
+
+/** Manifests whose `scripts` differ from base; a new manifest with scripts counts. */
+export async function changedScripts(dir: string, baseCommit: string): Promise<string[]> {
+  const changed: string[] = []
+  for (const path of await changedManifests(dir, baseCommit)) {
+    const after = parseManifest(await readFile(join(dir, path), 'utf8').catch(() => ''))
+    const before = parseManifest(await git(dir, ['show', `${baseCommit}:${path}`]).catch(() => ''))
+    if (JSON.stringify(after?.scripts ?? null) !== JSON.stringify(before?.scripts ?? null)) changed.push(path)
+  }
+  return changed
 }
 
 export async function addedDependencies(dir: string, baseCommit: string): Promise<AddedDependency[]> {

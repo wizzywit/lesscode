@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { classifyPath, type SizeCount } from '@parsimony/core'
+import { classifyPath, DEFAULT_SIZE_CONFIG, type SizeCount } from '@parsimony/core'
 import { exec, failure, inheritedEnv, sh, succeeded } from './exec.ts'
 import type { BenchTask } from './task.ts'
 
@@ -35,15 +35,19 @@ function jscpdBin(): string {
 
 const JSCPD_TIMEOUT_MS = 600000
 
+/** Paths jscpd skips: dependencies, git's own files and test files, so duplicates measure source only. */
+const JSCPD_IGNORE = ['**/node_modules/**', '**/.git/**', ...DEFAULT_SIZE_CONFIG.tests]
+
 /**
- * Counts clones with the harness's own settings: an empty config file, a neutral working
+ * Counts clones with the harness's own settings: its own config file, a neutral working
  * directory and HOME, so no project, working-directory or user-level setting changes the count.
+ * The ignore globs go in the config file because the command line splits them at commas.
  */
 export async function countClones(dir: string): Promise<number> {
   const out = await mkdtemp(join(tmpdir(), 'bench-jscpd-'))
   try {
     const config = join(out, 'jscpd.json')
-    await writeFile(config, '{}\n')
+    await writeFile(config, JSON.stringify({ ignore: JSCPD_IGNORE }) + '\n')
     const result = await exec(
       process.execPath,
       [
@@ -51,7 +55,6 @@ export async function countClones(dir: string): Promise<number> {
         '--config', config,
         '--format', 'typescript,tsx',
         '--reporters', 'json',
-        '--ignore', '**/node_modules/**,**/.git/**',
         '--output', out,
         '--silent',
         resolve(dir),
@@ -202,7 +205,8 @@ export function reuseHits(patch: string, expected: BenchTask['expectedReuse']): 
 }
 
 const HIDING_FILES = new Set(['.gitignore', '.gitattributes'])
-const TEST_CONFIG = /^(?:(?:vitest|jest)\.config\.[^/]+|tsconfig[^/]*\.json)$/
+const TEST_CONFIG =
+  /^(?:(?:vitest|jest|vite)\.config\.[^/]+|vitest\.(?:workspace|setup)\.[^/]+|setupTests\.[^/]+|\.dependency-cruiser\.[^/]+|tsconfig[^/]*\.json)$/
 
 /** Changes that can hide work from the metrics or change what the tests check. */
 export function diffWarnings(patch: string): string[] {
