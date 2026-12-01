@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { microUtilsReplacements, nativeReplacements } from 'module-replacements'
+import { isObject } from './config.ts'
 import { DIFF_FLAGS, git } from './exec.ts'
 import { withFreshIndex } from './workspace.ts'
 
@@ -19,14 +20,14 @@ type Manifest = { dependencies?: unknown; devDependencies?: unknown }
 function parseManifest(text: string): Manifest | null {
   try {
     const parsed: unknown = JSON.parse(text)
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Manifest) : null
+    return isObject(parsed) ? (parsed as Manifest) : null
   } catch {
     return null
   }
 }
 
 const entries = (value: unknown): [string, string][] =>
-  value && typeof value === 'object' && !Array.isArray(value)
+  isObject(value)
     ? Object.entries(value).map(([name, spec]) => [name, String(spec)])
     : []
 
@@ -34,9 +35,7 @@ const entries = (value: unknown): [string, string][] =>
 async function changedManifests(dir: string, baseCommit: string): Promise<string[]> {
   return withFreshIndex(dir, baseCommit, async (env) => {
     const changed = await git(dir, ['diff', '--cached', '--name-only', ...DIFF_FLAGS, '-z', baseCommit], env)
-    const untracked = await git(dir, ['ls-files', '--others', '--exclude-standard', '-z'], env)
-    const paths = [...changed.split('\0'), ...untracked.split('\0')]
-    return [...new Set(paths)].filter(isManifestPath)
+    return changed.split('\0').filter(isManifestPath)
   })
 }
 

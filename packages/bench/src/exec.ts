@@ -28,7 +28,7 @@ const GIT_TIMEOUT_MS = 600000
 
 const live = new Set<number>()
 
-const message = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+export const message = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 function killGroup(pid: number, signal: NodeJS.Signals): void {
   try {

@@ -5,7 +5,7 @@ import { countNumstat } from '@parsimony/core'
 import { type AgentConfig, type AgentRun, NO_RESULT, runAgent } from './agent.ts'
 import type { BenchConfig, Variant } from './config.ts'
 import { addedDependencies, missingFromRegistry, platformCovered, registryName, trustedScopes } from './deps.ts'
-import { exec, failure, sh, succeeded } from './exec.ts'
+import { exec, failure, message, sh, succeeded } from './exec.ts'
 import { countClones, diffWarnings, hasInfraPattern, isInfraFailure, reuseHits, type RunMetrics, runTests } from './metrics.ts'
 import { type BenchTask, loadTasks } from './task.ts'
 import {
@@ -77,8 +77,6 @@ async function clearTestCaches(dir: string): Promise<string[]> {
   return warnings
 }
 
-const message = (err: unknown): string => (err instanceof Error ? err.message : String(err))
-
 const emptyMetrics = (task: BenchTask): RunMetrics => ({
   testsPassed: false,
   testCommandPassed: null,
@@ -88,12 +86,10 @@ const emptyMetrics = (task: BenchTask): RunMetrics => ({
   duplicatedBlocksAdded: null,
   reuseHits: null,
   reuseExpected: task.expectedReuse.length,
-  prCount: 1,
   dependenciesAdded: null,
   dependenciesCoveredByPlatform: null,
   dependenciesMissingFromRegistry: null,
   dependenciesMissingNames: null,
-  dependenciesFailingVetting: null,
 })
 
 const notRun: AgentRun = { exitCode: null, signal: null, timedOut: false, durationMs: 0, ...NO_RESULT, rawOutput: '' }

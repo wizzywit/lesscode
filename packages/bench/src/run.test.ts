@@ -136,7 +136,6 @@ describe('runBench', () => {
     expect(result.metrics.testCommandPassed).toBe(true)
     expect(result.metrics.size?.source.added).toBeGreaterThan(0)
     expect(result.metrics.netSourceLines).toBe(1)
-    expect(result.metrics.prCount).toBe(1)
     expect(await readFile(join(dir, 't1.a.patch'), 'utf8')).toContain('agent-out.ts')
   })
 
@@ -387,7 +386,6 @@ describe('runBench', () => {
     expect(metrics.dependenciesCoveredByPlatform).toBe(1)
     expect(metrics.dependenciesMissingFromRegistry).toBe(1)
     expect(metrics.dependenciesMissingNames).toEqual(['@x/y'])
-    expect(metrics.dependenciesFailingVetting).toBeNull()
   })
 
   it('records null when the registry check fails', async () => {

@@ -1,3 +1,4 @@
+import { isObject } from './config.ts'
 import { exec } from './exec.ts'
 
 export interface AgentConfig {
@@ -42,9 +43,6 @@ export const totalTokens = (tokens: TokenUsage | null): number | null =>
 
 const num = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 function parseJson(text: string): Record<string, unknown> | null {
   try {

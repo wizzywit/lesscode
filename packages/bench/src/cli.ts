@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { killAll } from './exec.ts'
+import { killAll, message } from './exec.ts'
 import { renderMultiRunReport, renderReport } from './report.ts'
 import { parseBenchConfig } from './config.ts'
 import { type RunResult, runBench } from './run.ts'
@@ -52,7 +52,7 @@ async function main(argv: string[]): Promise<number> {
     try {
       raw = JSON.parse(await readFile(values.config, 'utf8'))
     } catch (err) {
-      throw new Error(`${values.config}: ${err instanceof Error ? err.message : String(err)}`)
+      throw new Error(`${values.config}: ${message(err)}`)
     }
     const config = parseBenchConfig(raw, values.config)
     console.log(await runBench(config, { task: values.task, variant: values.variant }))
@@ -80,6 +80,6 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 process.exitCode = await main(process.argv.slice(2)).catch((err: unknown) => {
-  console.error(err instanceof Error ? err.message : err)
+  console.error(message(err))
   return 1
 })

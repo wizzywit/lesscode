@@ -20,12 +20,10 @@ export interface RunMetrics {
   duplicatedBlocksAdded: number | null
   reuseHits: number | null
   reuseExpected: number
-  prCount: number
   dependenciesAdded: number | null
   dependenciesCoveredByPlatform: number | null
   dependenciesMissingFromRegistry: number | null
   dependenciesMissingNames: string[] | null
-  dependenciesFailingVetting: number | null
 }
 
 function jscpdBin(): string {
@@ -85,11 +83,12 @@ export const INFRA_FAILURE_PATTERNS: readonly RegExp[] = [
 ]
 
 /** A failed run whose output matches one of the infrastructure patterns. */
-export const isInfraFailure = (run: TestRun): boolean =>
-  !run.passed && INFRA_FAILURE_PATTERNS.some((p) => p.test(run.output))
+export const isInfraFailure = (run: TestRun): boolean => !run.passed && hasInfraPattern(run.output)
 
 /** Whether the text (such as the agent's patch) contains any infrastructure failure message. */
-export const hasInfraPattern = (text: string): boolean => INFRA_FAILURE_PATTERNS.some((p) => p.test(text))
+export function hasInfraPattern(text: string): boolean {
+  return INFRA_FAILURE_PATTERNS.some((p) => p.test(text))
+}
 
 /**
  * Runs the task's test command with CI=true, so test runners fail on a missing snapshot or a
