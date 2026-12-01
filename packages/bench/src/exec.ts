@@ -135,23 +135,30 @@ const GIT_FLAGS = [
   '-c', 'core.quotePath=false',
   '-c', 'core.excludesFile=',
   '-c', 'core.attributesFile=',
+  '-c', 'core.bigFileThreshold=2g',
 ]
 
 /** Flags for every diff the harness reads. */
 export const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '--no-renames']
 
-/** Runs git without the user's global or system config; throws when git fails. */
-export async function git(cwd: string | undefined, args: string[]): Promise<string> {
-  const result = await exec('git', [...GIT_FLAGS, ...args], {
-    cwd,
-    timeoutMs: GIT_TIMEOUT_MS,
-    env: {
-      ...process.env,
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  })
+/** Inherited variables git still needs to reach a remote; every other GIT_* is dropped. */
+const GIT_TRANSPORT = new Set(['GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_SSH_VARIANT', 'GIT_ASKPASS'])
+
+function gitEnv(overrides: Record<string, string>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [name, value] of Object.entries(process.env)) {
+    if (!name.startsWith('GIT_') || GIT_TRANSPORT.has(name)) env[name] = value
+  }
+  return { ...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', ...overrides }
+}
+
+/**
+ * Runs git without the user's global or system config and without GIT_* variables inherited
+ * from the parent, which could point it at another repository or index; throws when git fails.
+ * `env` adds variables for this call, such as GIT_INDEX_FILE.
+ */
+export async function git(cwd: string | undefined, args: string[], env: Record<string, string> = {}): Promise<string> {
+  const result = await exec('git', [...GIT_FLAGS, ...args], { cwd, timeoutMs: GIT_TIMEOUT_MS, env: gitEnv(env) })
   if (!succeeded(result)) throw new Error(failure(`git ${args[0]}`, result))
   return result.stdout
 }

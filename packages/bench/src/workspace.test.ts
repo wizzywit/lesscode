@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -23,6 +23,8 @@ let source: string
 let task: BenchTask
 let globalConfig: string
 const originalGlobal = process.env.GIT_CONFIG_GLOBAL
+const REDIRECTS = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'TMPDIR'] as const
+const originalRedirects = REDIRECTS.map((name) => [name, process.env[name]] as const)
 
 beforeEach(async () => {
   const base = await mkdtemp(join(tmpdir(), 'bench-ws-'))
@@ -45,6 +47,10 @@ beforeEach(async () => {
 afterEach(async () => {
   if (originalGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL
   else process.env.GIT_CONFIG_GLOBAL = originalGlobal
+  for (const [name, value] of originalRedirects) {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
   await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })))
 })
 
@@ -82,6 +88,58 @@ describe('captureDiff', () => {
     const { numstat, patch } = await captureDiff(dir, task.commit)
     expect(numstat).toContain('2\t0\tdone.ts')
     expect(patch).toContain('+++ b/done.ts')
+  })
+})
+
+describe('captureDiff hiding channels', () => {
+  it('counts edits to a file the agent marked skip-worktree', async () => {
+    const dir = await prepareWorkspace(task, root)
+    await git(dir, 'update-index', '--skip-worktree', 'a.txt')
+    await writeFile(join(dir, 'a.txt'), 'one\ntwo\n')
+    const { numstat, patch } = await captureDiff(dir, task.commit)
+    expect(numstat).toContain('1\t0\ta.txt')
+    expect(patch).toContain('+two')
+  })
+
+  it('counts edits to a file the agent marked assume-unchanged', async () => {
+    const dir = await prepareWorkspace(task, root)
+    await git(dir, 'update-index', '--assume-unchanged', 'a.txt')
+    await writeFile(join(dir, 'a.txt'), 'one\ntwo\n')
+    const { numstat } = await captureDiff(dir, task.commit)
+    expect(numstat).toContain('1\t0\ta.txt')
+  })
+
+  it('counts line sizes when the workspace sets core.bigFileThreshold', async () => {
+    const dir = await prepareWorkspace(task, root)
+    await git(dir, 'config', 'core.bigFileThreshold', '1')
+    await writeFile(join(dir, 'new.ts'), 'a\nb\nc\n')
+    const { numstat, patch } = await captureDiff(dir, task.commit)
+    expect(numstat).toContain('3\t0\tnew.ts')
+    expect(patch).toContain('+a')
+  })
+
+  it('leaves the agent index alone and removes its temporary index', async () => {
+    const dir = await prepareWorkspace(task, root)
+    const tmp = join(root, 'tmp')
+    await mkdir(tmp)
+    process.env.TMPDIR = tmp
+    await writeFile(join(dir, 'new.ts'), 'a\n')
+    await captureDiff(dir, task.commit)
+    expect(await git(dir, 'status', '--porcelain')).toBe('?? new.ts')
+    expect(await readdir(tmp)).toEqual([])
+  })
+
+  it('ignores GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE inherited from the parent', async () => {
+    const bogus = join(root, 'bogus')
+    process.env.GIT_DIR = bogus
+    process.env.GIT_WORK_TREE = bogus
+    process.env.GIT_INDEX_FILE = join(bogus, 'index')
+    process.env.GIT_OBJECT_DIRECTORY = bogus
+    const dir = await prepareWorkspace(task, root)
+    const tree = await snapshotTree(dir)
+    await writeFile(join(dir, 'new.ts'), 'a\nb\n')
+    const { numstat } = await captureDiff(dir, tree)
+    expect(numstat.trim()).toBe('2\t0\tnew.ts')
   })
 })
 

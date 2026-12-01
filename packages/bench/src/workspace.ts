@@ -1,4 +1,5 @@
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { DIFF_FLAGS, git } from './exec.ts'
 import type { BenchTask } from './task.ts'
@@ -15,24 +16,39 @@ export async function prepareWorkspace(task: BenchTask, root: string): Promise<s
 }
 
 /**
- * Records the workspace as it is now, untracked files included, and returns the tree id.
- * The index is left matching HEAD.
+ * Stages the whole workspace into a fresh index seeded from `seed` and passes that index's
+ * environment to `use`. Flags in the agent's own index, such as skip-worktree or
+ * assume-unchanged, cannot hide edits, and the agent's index is left as it is.
  */
+async function withFreshIndex<T>(
+  dir: string,
+  seed: string,
+  use: (env: Record<string, string>) => Promise<T>,
+): Promise<T> {
+  const tmp = await mkdtemp(join(tmpdir(), 'bench-index-'))
+  try {
+    const env = { GIT_INDEX_FILE: join(tmp, 'index') }
+    await git(dir, ['read-tree', seed], env)
+    await git(dir, ['add', '-A'], env)
+    return await use(env)
+  } finally {
+    await rm(tmp, { recursive: true, force: true })
+  }
+}
+
+/** Records the workspace as it is now, untracked files included, and returns the tree id. */
 export async function snapshotTree(dir: string): Promise<string> {
-  await git(dir, ['add', '-A'])
-  const tree = (await git(dir, ['write-tree'])).trim()
-  await git(dir, ['reset', '-q'])
-  return tree
+  return withFreshIndex(dir, 'HEAD', async (env) => (await git(dir, ['write-tree'], env)).trim())
 }
 
 export async function captureDiff(
   dir: string,
   base: string,
 ): Promise<{ numstat: string; patch: string }> {
-  await git(dir, ['add', '-A'])
-  const numstat = await git(dir, ['diff', '--cached', '--numstat', ...DIFF_FLAGS, base])
-  const patch = await git(dir, ['diff', '--cached', ...DIFF_FLAGS, '--src-prefix=a/', '--dst-prefix=b/', base])
-  return { numstat, patch }
+  return withFreshIndex(dir, base, async (env) => ({
+    numstat: await git(dir, ['diff', '--cached', '--numstat', ...DIFF_FLAGS, base], env),
+    patch: await git(dir, ['diff', '--cached', ...DIFF_FLAGS, '--src-prefix=a/', '--dst-prefix=b/', base], env),
+  }))
 }
 
 async function readFiles(root: string): Promise<Map<string, Buffer> | null> {
