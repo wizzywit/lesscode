@@ -23,6 +23,12 @@ describe('countNumstat', () => {
     expect(c.excluded).toEqual({ added: 300, deleted: 40 })
     expect(c.pureDeletion).toBe(false)
   })
+  it('ignores carriage returns at line ends', () => {
+    const count = countNumstat('3\t1\tsrc/a.test.ts\r\n2\t0\tpnpm-lock.yaml\r\n')
+    expect(count.test).toEqual({ added: 3, deleted: 1 })
+    expect(count.excluded).toEqual({ added: 2, deleted: 0 })
+    expect(count.source).toEqual({ added: 0, deleted: 0 })
+  })
   it('skips binary lines', () => {
     expect(countNumstat('-\t-\tlogo.png\n').source).toEqual({ added: 0, deleted: 0 })
   })

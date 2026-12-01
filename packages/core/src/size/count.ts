@@ -34,7 +34,7 @@ export function countNumstat(numstat: string, config: SizeConfig = DEFAULT_SIZE_
     excluded: { added: 0, deleted: 0 },
     pureDeletion: false,
   }
-  for (const line of numstat.split('\n')) {
+  for (const line of numstat.split(/\r?\n/)) {
     const [added, deleted, ...rest] = line.split('\t')
     if (!rest.length || added === '-' || deleted === '-') continue
     const bucket = count[classifyPath(resolveRename(rest.join('\t')), config)]
