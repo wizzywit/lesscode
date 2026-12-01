@@ -445,6 +445,48 @@ describe('runBench', () => {
     expect(patch).toContain('sawCache = false')
   })
 
+  it('stops before the agent when the test caches cannot be cleared', async () => {
+    config.keepWorkspaces = true
+    await writeHeldOutTask(
+      't11d',
+      { 'tests/check.sh': 'mkdir -p node_modules/.vite/vitest/x && echo {} > node_modules/.vite/vitest/x/results.json\nchmod 000 node_modules/.vite/vitest\nexit 1\n' },
+      { test: 'sh tests/check.sh' },
+    )
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    let ws: string | undefined
+    try {
+      const dir = await runBench(config, { task: 't11d', variant: 'a' })
+      const result = await read(dir, 't11d.a.json')
+      ws = result.workspace ?? undefined
+      expect(result.status).toBe('measure-error')
+      expect(result.agent.exitCode).toBeNull()
+      await expect(stat(join(ws!, 'agent-out.ts'))).rejects.toThrow()
+    } finally {
+      if (ws) await chmod(join(ws, 'node_modules/.vite/vitest'), 0o755).catch(() => {})
+    }
+  })
+
+  it('does not follow a symlinked cache parent out of the workspace', async () => {
+    config.keepWorkspaces = true
+    const outside = await mkdtemp(join(originalTmp ?? '/tmp', 'bench-outside-'))
+    await mkdir(join(outside, 'vitest'), { recursive: true })
+    await writeFile(join(outside, 'vitest', 'keep.txt'), 'keep')
+    await writeHeldOutTask(
+      't11e',
+      { 'tests/check.sh': `mkdir -p node_modules && ln -s ${outside} node_modules/.vite\nexit 1\n` },
+      { test: 'sh tests/check.sh' },
+    )
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    try {
+      const dir = await runBench(config, { task: 't11e', variant: 'a' })
+      const result = await read(dir, 't11e.a.json')
+      expect(await readFile(join(outside, 'vitest', 'keep.txt'), 'utf8')).toBe('keep')
+      expect(result.warnings.join('\n')).toContain('symlink')
+    } finally {
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
+
   it('restores a held-out path to its base content before the agent', async () => {
     config.keepWorkspaces = true
     await writeHeldOutTask('t12', { 'a.txt': 'held\n' }, { test: 'grep -q held a.txt' })

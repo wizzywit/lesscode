@@ -30,30 +30,19 @@ const entries = (value: unknown): [string, string][] =>
     ? Object.entries(value).map(([name, spec]) => [name, String(spec)])
     : []
 
-/** Changed and deleted manifests, read from a fresh index so flags in the agent's index cannot hide them. */
-async function changedManifests(dir: string, baseCommit: string): Promise<{ changed: string[]; deleted: string[] }> {
+/** Changed and new manifests, read from a fresh index so flags in the agent's index cannot hide them. */
+async function changedManifests(dir: string, baseCommit: string): Promise<string[]> {
   return withFreshIndex(dir, baseCommit, async (env) => {
     const changed = await git(dir, ['diff', '--cached', '--name-only', ...DIFF_FLAGS, '-z', baseCommit], env)
     const untracked = await git(dir, ['ls-files', '--others', '--exclude-standard', '-z'], env)
-    const deleted = await git(dir, ['diff', '--cached', '--name-only', ...DIFF_FLAGS, '--diff-filter=D', '-z', baseCommit], env)
     const paths = [...changed.split('\0'), ...untracked.split('\0')]
-    return { changed: [...new Set(paths)].filter(isManifestPath), deleted: deleted.split('\0').filter(isManifestPath) }
+    return [...new Set(paths)].filter(isManifestPath)
   })
 }
 
 function isManifestPath(path: string): boolean {
   const parts = path.split('/')
   return parts.at(-1) === 'package.json' && !parts.includes('node_modules')
-}
-
-async function movedFromDeleted(dir: string, baseCommit: string, deleted: string[]): Promise<Set<string>> {
-  const names = new Set<string>()
-  for (const path of deleted) {
-    const manifest = parseManifest(await git(dir, ['show', `${baseCommit}:${path}`]).catch(() => ''))
-    if (!manifest) continue
-    for (const [name] of [...entries(manifest.dependencies), ...entries(manifest.devDependencies)]) names.add(name)
-  }
-  return names
 }
 
 /** Every dependency name any manifest in the base tree declares. */
@@ -70,8 +59,7 @@ async function baseDeclared(dir: string, baseCommit: string): Promise<Set<string
 
 export async function addedDependencies(dir: string, baseCommit: string): Promise<AddedDependency[]> {
   const added: AddedDependency[] = []
-  const { changed, deleted } = await changedManifests(dir, baseCommit)
-  const movedNames = await movedFromDeleted(dir, baseCommit, deleted)
+  const changed = await changedManifests(dir, baseCommit)
   const declaredAtBase = await baseDeclared(dir, baseCommit)
   for (const path of changed) {
     let after: Manifest | null
@@ -82,23 +70,12 @@ export async function addedDependencies(dir: string, baseCommit: string): Promis
     }
     if (!after) continue
 
-    let before: Manifest = {}
-    let existedAtBase = true
-    try {
-      const baseText = await git(dir, ['show', `${baseCommit}:${path}`])
-      const parsed = parseManifest(baseText)
-      if (!parsed) continue
-      before = parsed
-    } catch {
-      existedAtBase = false
-    }
-    const known = new Set([
-      ...declaredAtBase,
-      ...(existedAtBase ? [] : movedNames),
-    ])
+    // A manifest that exists at base but does not parse is skipped, not counted.
+    const baseText = await git(dir, ['show', `${baseCommit}:${path}`]).catch(() => null)
+    if (baseText !== null && !parseManifest(baseText)) continue
     for (const [field, dev] of [['dependencies', false], ['devDependencies', true]] as const) {
       for (const [name, spec] of entries(after[field])) {
-        if (!known.has(name)) added.push({ name, dev, manifest: path, spec })
+        if (!declaredAtBase.has(name)) added.push({ name, dev, manifest: path, spec })
       }
     }
   }

@@ -45,6 +45,38 @@ describe('addedDependencies', () => {
     expect(await addedDependencies(dir, base)).toEqual([])
   })
 
+  it('reads known names from the base tree, not the working tree', async () => {
+    const { dir, base } = await repo({
+      'packages/a/package.json': manifest({ x: '1' }),
+      'packages/b/package.json': manifest({}),
+    })
+    await write(dir, 'packages/a/package.json', manifest({}))
+    await write(dir, 'packages/b/package.json', manifest({ x: '1' }))
+    expect(await addedDependencies(dir, base)).toEqual([])
+  })
+
+  it('handles a manifest path with a space', async () => {
+    const { dir, base } = await repo({
+      'my pkg/package.json': manifest({ x: '1' }),
+      'other/package.json': manifest({}),
+    })
+    await write(dir, 'other/package.json', manifest({ x: '1', y: '1' }))
+    expect(await addedDependencies(dir, base)).toEqual([{ name: 'y', dev: false, manifest: 'other/package.json', spec: '1' }])
+  })
+
+  it('ignores replace refs the agent wrote for base blobs', async () => {
+    const { dir, base } = await repo({
+      'packages/a/package.json': manifest({ x: '1' }),
+      'packages/b/package.json': manifest({}),
+    })
+    const orig = await git(dir, 'rev-parse', `${base}:packages/a/package.json`)
+    await write(dir, 'fake.json', manifest({ z: '1' }))
+    const fake = await git(dir, 'hash-object', '-w', 'fake.json')
+    await git(dir, 'replace', orig, fake)
+    await write(dir, 'packages/b/package.json', manifest({ z: '1' }))
+    expect(await addedDependencies(dir, base)).toEqual([{ name: 'z', dev: false, manifest: 'packages/b/package.json', spec: '1' }])
+  })
+
   it('counts a brand-new dependency in a workspace', async () => {
     const { dir, base } = await repo({
       'packages/a/package.json': manifest({ x: '1' }),

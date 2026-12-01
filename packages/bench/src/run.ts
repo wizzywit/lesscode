@@ -1,6 +1,6 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { countNumstat } from '@parsimony/core'
 import { type AgentConfig, type AgentRun, NO_RESULT, runAgent } from './agent.ts'
 import type { BenchConfig, Variant } from './config.ts'
@@ -42,9 +42,29 @@ export interface RunResult {
 
 const TEST_CACHES = ['node_modules/.vite/vitest', 'node_modules/.vitest', 'node_modules/.cache/jest', '.jest-cache']
 
-/** Test runners record the test paths they ran; the agent must not read them. */
-async function clearTestCaches(dir: string): Promise<void> {
-  for (const path of TEST_CACHES) await rm(join(dir, path), { recursive: true, force: true })
+/** Test runners record the test paths they ran; the agent must not read them. Returns warnings for skipped paths. */
+async function clearTestCaches(dir: string): Promise<string[]> {
+  const warnings: string[] = []
+  const root = await realpath(dir)
+  for (const path of TEST_CACHES) {
+    const parts = path.split('/')
+    let current = dir
+    let skip: string | null = null
+    for (const part of parts) {
+      current = join(current, part)
+      const info = await lstat(current).catch(() => null)
+      if (!info) { skip = ''; break }
+      if (info.isSymbolicLink() && current !== join(dir, path)) { skip = `${path}: a parent is a symlink`; break }
+    }
+    if (skip === '') continue
+    if (skip === null) {
+      const real = await realpath(join(dir, path)).catch(() => null)
+      if (real === null || !real.startsWith(root + sep)) skip = `${path}: resolves outside the workspace`
+    }
+    if (skip) { warnings.push(`test cache not cleared (symlink safety): ${skip}`); continue }
+    await rm(join(dir, path), { recursive: true, force: true })
+  }
+  return warnings
 }
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -175,7 +195,9 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   if (task.heldOut?.length && metrics.testsPassedAtBase) {
     result.warnings.push('held-out tests already pass at base: task is not fail-to-pass')
   }
-  await attempt(() => clearTestCaches(dir))
+  const cacheWarnings = await attempt(() => clearTestCaches(dir))
+  if (cacheWarnings === undefined) return stop('measure-error', 'could not clear the test-runner caches before the agent')
+  result.warnings.push(...cacheWarnings)
   if ((await attempt(() => restorePaths(dir, heldOutBase))) === undefined) {
     return stop('measure-error', 'could not remove the held-out files before the agent')
   }
