@@ -1,0 +1,89 @@
+diff --git a/apps/admin-console/src/pages/audit/repository/useAuditExport.ts b/apps/admin-console/src/pages/audit/repository/useAuditExport.ts
+index d1b7bdb..5edba84 100644
+--- a/apps/admin-console/src/pages/audit/repository/useAuditExport.ts
++++ b/apps/admin-console/src/pages/audit/repository/useAuditExport.ts
+@@ -3,6 +3,7 @@ import { currentTime } from '#/shared/api/adapter/clock';
+ import { saveFile } from '#/shared/api/adapter/files';
+ import { auditExportKey } from '#/pages/audit/repository/queryKeys';
+ import { useFreshRead } from '#/shared/lib/repository/useFreshRead';
++import { utf8Length } from '#/shared/lib/services/format';
+ import {
+   AUDIT_EXPORT_MEDIA_TYPE,
+   auditFileName,
+@@ -15,11 +16,13 @@ import { useTransport } from '#/shared/api/transport/useTransport';
+ 
+ export interface AuditExport {
+   busy: boolean;
+-  start: (filters: AuditFilters) => Promise<GatewayResult<{ fileName: string; events: number }>>;
++  start: (
++    filters: AuditFilters,
++  ) => Promise<GatewayResult<{ fileName: string; events: number; bytes: number }>>;
+ }
+ 
+ // The export is saved as the text the server sent and kept nowhere else:
+-// what stays behind is its name and how many events it holds.
++// what stays behind is its name, how many events it holds and its size.
+ export function useAuditExport(tenant: string, now: () => Date = currentTime): AuditExport {
+   const { gateway } = useTransport();
+   const fresh = useFreshRead();
+@@ -32,7 +35,7 @@ export function useAuditExport(tenant: string, now: () => Date = currentTime): A
+     const { text, contentType } = result.data;
+     const fileName = auditFileName(tenant, now());
+     saveFile(fileName, text, contentType ?? AUDIT_EXPORT_MEDIA_TYPE);
+-    return { ...result, data: { fileName, events: eventsIn(text) } };
++    return { ...result, data: { fileName, events: eventsIn(text), bytes: utf8Length(text) } };
+   };
+   return { busy: fresh.pending, start };
+ }
+diff --git a/apps/admin-console/src/pages/audit/services/auditExport.ts b/apps/admin-console/src/pages/audit/services/auditExport.ts
+index 0818b14..0cc3e03 100644
+--- a/apps/admin-console/src/pages/audit/services/auditExport.ts
++++ b/apps/admin-console/src/pages/audit/services/auditExport.ts
+@@ -1,7 +1,7 @@
+ import { AUDIT_EXPORT_CAP, AUDIT_EXPORT_MEDIA_TYPE } from '@odudu/contracts/admin';
+ import { utcDay } from '#/shared/lib/services/dateTime';
+ import { failureTextWith } from '#/shared/lib/services/failure';
+-import { groupedNumber, plural } from '#/shared/lib/services/format';
++import { bytesText, groupedNumber, plural } from '#/shared/lib/services/format';
+ import { isTooBroad } from '#/pages/audit/services/tooBroad';
+ import type { GatewayFailure } from '#/shared/lib/services/result';
+ 
+@@ -19,8 +19,8 @@ export function eventsIn(text: string): number {
+   return text.split('\n').filter((line) => line.trim() !== '').length;
+ }
+ 
+-export function savedText(fileName: string, events: number): string {
+-  return `Saved ${fileName}, ${groupedNumber(events)} ${plural(events, 'event', 'events')}.`;
++export function savedText(fileName: string, events: number, bytes: number): string {
++  return `Saved ${fileName}, ${groupedNumber(events)} ${plural(events, 'event', 'events')}, ${bytesText(bytes)}.`;
+ }
+ 
+ export function exportFailureText(failure: GatewayFailure, refused: boolean): string {
+diff --git a/apps/admin-console/src/pages/audit/ui/AuditPage/AuditPage.test.tsx b/apps/admin-console/src/pages/audit/ui/AuditPage/AuditPage.test.tsx
+index a905469..6cf537c 100644
+--- a/apps/admin-console/src/pages/audit/ui/AuditPage/AuditPage.test.tsx
++++ b/apps/admin-console/src/pages/audit/ui/AuditPage/AuditPage.test.tsx
+@@ -409,7 +409,9 @@ it('exports the events the applied filters match, as a file named for the day',
+   await user.type(screen.getByRole('textbox', { name: 'Action' }), 'typed but not applied');
+   await user.click(screen.getByRole('button', { name: 'Export these events' }));
+   const today = new Date().toISOString().slice(0, 10);
+-  expect(await screen.findByText(`Saved acme-audit-${today}.ndjson, 2 events.`)).toBeVisible();
++  expect(
++    await screen.findByText(`Saved acme-audit-${today}.ndjson, 2 events, 24 bytes.`),
++  ).toBeVisible();
+   expect(saved).toEqual([`acme-audit-${today}.ndjson`]);
+   const request = sent.find((each) => each.path === `${AUDIT}/export`);
+   expect(request?.search.toString()).toBe('outcome=refused');
+diff --git a/apps/admin-console/src/pages/audit/use-cases/useExportEvents.ts b/apps/admin-console/src/pages/audit/use-cases/useExportEvents.ts
+index f996758..0b23117 100644
+--- a/apps/admin-console/src/pages/audit/use-cases/useExportEvents.ts
++++ b/apps/admin-console/src/pages/audit/use-cases/useExportEvents.ts
+@@ -27,7 +27,7 @@ export function useExportEvents(tenant: string, filters: AuditFilters): ExportEv
+         .start(filters)
+         .then((result) => {
+           if (result.ok) {
+-            const saved = savedText(result.data.fileName, result.data.events);
++            const saved = savedText(result.data.fileName, result.data.events, result.data.bytes);
+             setMessage(saved);
+             toast.succeeded(saved);
+             return;

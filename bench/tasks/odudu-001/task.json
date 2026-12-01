@@ -2,13 +2,16 @@
   "id": "odudu-001",
   "repo": "https://github.com/wizzywit/odudu.git",
   "commit": "ae570a8ef59c5d49b2d4e79c5097e68ca46791c0",
-  "prompt": "In the self-service account API, the list of a person's ways to sign in (GET /tenants/{tenant}/me/credentials) should say whether their password has expired under the tenant's maximum password age setting. We want the account page to prompt people to change an expired password before their next sign-in gets interrupted by the update-password step. Add a boolean `expired` to each credential in that response: true only for a password credential that has run past the tenant's maximum age, false for every other credential. Keep the response schema and its description in step, and add tests for the new field.",
-  "setup": "pnpm install --frozen-lockfile && pnpm turbo run build --filter=@odudu-io/mcp-stdio",
-  "test": "pnpm vitest run --project unit packages/me packages/contracts && pnpm --filter @odudu/server typecheck",
+  "prompt": "In the self-service account API, the list of a person's ways to sign in (GET /tenants/{tenant}/me/credentials) should say whether their password has expired under the tenant's maximum password age setting (`password_max_age_days`). We want the account page to prompt people to change an expired password before their next sign-in gets interrupted by the update-password step. Add a boolean `expired` to each item of that response: true only for a password credential that has run past the tenant's maximum age, false for every other credential. The answer should follow the tenant's current setting on every read. Keep the response schema and its description in step, and add tests for the new field. Update any existing tests the change affects.",
+  "setup": "pnpm install --frozen-lockfile && pnpm turbo run build --filter=@odudu-io/mcp-stdio && docker pull postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24",
+  "test": "pnpm vitest run --project unit packages/me packages/contracts && pnpm vitest run --project integration apps/server/tests/me-credential-flags.int.test.ts apps/server/tests/me-reads.int.test.ts && pnpm --filter @odudu/server typecheck",
   "expectedReuse": [
     {
       "symbol": "passwordExpired",
       "from": "packages/domain-identity/src/service/password-age.ts"
     }
+  ],
+  "heldOut": [
+    "apps/server/tests/me-credential-flags.int.test.ts"
   ]
 }

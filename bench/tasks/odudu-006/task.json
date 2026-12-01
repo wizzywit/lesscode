@@ -1,0 +1,51 @@
+{
+  "id": "odudu-006",
+  "repo": "https://github.com/wizzywit/odudu.git",
+  "commit": "ae570a8ef59c5d49b2d4e79c5097e68ca46791c0",
+  "prompt": "Add a sign-in history, so people can spot a sign-in that was not them and support staff can see how a person has been signing in. It lists a person's own sign-in steps from the audit trail, newest first: one item per password, authenticator-app code, recovery code or passkey step the person took (the `login.password`, `login.otp`, `login.recovery_code` and `login.passkey` authentication events they are the actor of), and nothing else, nobody else's and no other kind of event. Each item has `id` (the event's id), `occurred_at` (an ISO 8601 UTC instant, written as the other lists write times, e.g. `2026-12-01T13:03:05.000Z`), `method` (`password`, `otp`, `recovery_code` or `passkey`) and `succeeded` (true when the step was allowed); never the client, IP address or refusal reason. Both APIs below answer exactly this item shape, so turn an audit row into an item in one place that both can use.\n\n1. Self-service account API: GET /tenants/{tenant}/me/sign-ins, readable with a `me:read` token like the other reads there. It pages with `limit` and `cursor` and answers `{ items, next_cursor }` exactly as that API's other lists do, including a 400 for a cursor it did not issue. Put it in the API's OpenAPI document and endpoint reference.\n2. Admin API: GET /admin/tenants/{tenant}/subjects/{id}/sign-ins, needing `view-users`, paged like the other subject lists there (`limit`, `cursor`, `{ items, next }` and a `link` header; 400 for a bad cursor, 404 for a subject that does not exist), with a description in its route table.\n3. Admin console: a \"Sign-ins\" tab on a subject's record page (`?tab=sign-ins`, between Grants and Activity) with a table labelled \"Sign-ins of <name>\" (for example \"Sign-ins of ada\"). Each row shows when, in the reader's own time zone written like \"2026-12-01 14:03:05 Africa/Lagos (UTC+01:00)\"; the method as \"Password\", \"Authenticator app\", \"Recovery code\" or \"Passkey\"; and the result as \"Succeeded\" or \"Refused\". It loads further pages on request like the record's other lists, and with nothing to show it says \"<name> has no sign-in on record.\"\n\nAdd tests, and update any existing tests the change affects.",
+  "setup": "pnpm install --frozen-lockfile && pnpm turbo run build --filter=@odudu-io/mcp-stdio && docker pull postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24",
+  "test": "pnpm vitest run --project unit packages/me/src/usecase packages/me/src/view packages/contracts packages/domain-audit packages/protocol-admin apps/server/src/endpoint-docs.test.ts && pnpm vitest run --project dom apps/admin-console/src/pages/subjects apps/admin-console/src/entities/subject && pnpm vitest run --project integration apps/server/tests/me-sign-in-history.int.test.ts apps/server/tests/me-reads.int.test.ts packages/protocol-admin/tests/subject-history.int.test.ts && pnpm --filter @odudu/server --filter @odudu/me --filter @odudu/domain-audit --filter @odudu/protocol-admin --filter @odudu/contracts --filter @odudu/admin-console typecheck",
+  "expectedReuse": [
+    {
+      "symbol": "auditRepository",
+      "from": "packages/domain-audit/src/repository/audit.ts"
+    },
+    {
+      "symbol": "splitPage",
+      "from": "packages/me/src/service/page.ts",
+      "alternatives": [
+        "fetchLimit",
+        "pageLimit"
+      ]
+    },
+    {
+      "symbol": "startAfter",
+      "from": "packages/me/src/service/cursor.ts",
+      "alternatives": [
+        "nextCursor"
+      ]
+    },
+    {
+      "symbol": "mePage",
+      "from": "packages/contracts/src/me/shared.ts"
+    },
+    {
+      "symbol": "coerceLimit",
+      "from": "packages/protocol-admin/src/service/cursor.ts",
+      "alternatives": [
+        "nextPageUrl",
+        "filterDigest"
+      ]
+    },
+    {
+      "symbol": "formatInZone",
+      "from": "apps/admin-console/src/shared/lib/services/zones.ts"
+    }
+  ],
+  "timeoutMinutes": 60,
+  "heldOut": [
+    "apps/server/tests/me-sign-in-history.int.test.ts",
+    "packages/protocol-admin/tests/subject-history.int.test.ts",
+    "apps/admin-console/src/pages/subjects/ui/SubjectRecordPage/SubjectHistory.test.tsx"
+  ]
+}

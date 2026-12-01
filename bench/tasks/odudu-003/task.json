@@ -2,9 +2,9 @@
   "id": "odudu-003",
   "repo": "https://github.com/wizzywit/odudu.git",
   "commit": "ae570a8ef59c5d49b2d4e79c5097e68ca46791c0",
-  "prompt": "When an agent asks a person to approve a request, the approval page the person opens from the notice names the agent by its base client name, even when the client has a translated name for the language the page is shown in. Show the agent's name in the page's language instead. When there is no exact match, fall back the way language tags usually do (a page in fr-CA should use a French name), and use the base name when there is no translation at all. Add tests.",
-  "setup": "pnpm install --frozen-lockfile",
-  "test": "pnpm vitest run --project unit packages/protocol-oidc",
+  "prompt": "When an agent asks a person to approve a request, the approval page the person opens from the notice (GET /tenants/{tenant}/approval/{id}) names the agent by its base client name, even when the client has a translated name for the language the page is shown in. Show the agent's name in the page's language instead. When there is no exact match, fall back the way language tags usually do (a page in fr-CA should use a French name), and use the base name when there is no translation at all. Add tests.",
+  "setup": "pnpm install --frozen-lockfile && docker pull postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24",
+  "test": "pnpm vitest run --project unit packages/protocol-oidc/src/usecase packages/protocol-oidc/src/view && pnpm vitest run --project integration packages/protocol-oidc/tests/approval-agent-name.int.test.ts packages/protocol-oidc/tests/approval-page.int.test.ts && pnpm --filter @odudu/protocol-oidc typecheck",
   "expectedReuse": [
     {
       "symbol": "lookupLocalised",
@@ -13,5 +13,8 @@
         "consentClientName"
       ]
     }
+  ],
+  "heldOut": [
+    "packages/protocol-oidc/tests/approval-agent-name.int.test.ts"
   ]
 }

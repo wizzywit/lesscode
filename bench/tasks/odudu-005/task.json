@@ -1,0 +1,17 @@
+{
+  "id": "odudu-005",
+  "repo": "https://github.com/wizzywit/odudu.git",
+  "commit": "ae570a8ef59c5d49b2d4e79c5097e68ca46791c0",
+  "prompt": "Support staff can lock a person out of their account by mistake through the Admin API: DELETE /admin/tenants/{tenant}/subjects/{id}/credentials/{credentialId} happily removes a passkey that is the person's only way to sign in. Make that request refuse, with 409 Conflict and the credential left in place, when removing the credential would leave the person no way to sign in. A password or a passkey each signs a person in on its own; an authenticator app (TOTP) or recovery codes never do. Removing a second factor must keep working even where the tenant requires one, because that is how staff handle a lost phone. Update the endpoint's description and add tests. Update any existing tests the change affects.",
+  "setup": "pnpm install --frozen-lockfile && docker pull postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24",
+  "test": "pnpm vitest run --project unit packages/me/src/usecase packages/me/src/view packages/protocol-admin && pnpm vitest run --project integration packages/protocol-admin/tests/credential-delete-guard.int.test.ts packages/protocol-admin/tests/recovery-lifecycle.int.test.ts packages/protocol-admin/tests/subjects.int.test.ts && pnpm --filter @odudu/protocol-admin --filter @odudu/me --filter @odudu/domain-identity typecheck && pnpm exec depcruise --config .dependency-cruiser.cjs packages/protocol-admin packages/me packages/domain-identity",
+  "expectedReuse": [
+    {
+      "symbol": "canRemove",
+      "from": "packages/me/src/service/removal-rule.ts"
+    }
+  ],
+  "heldOut": [
+    "packages/protocol-admin/tests/credential-delete-guard.int.test.ts"
+  ]
+}
