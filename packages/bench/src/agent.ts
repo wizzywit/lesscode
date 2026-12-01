@@ -13,6 +13,8 @@ export interface TokenUsage {
 
 export interface AgentRun {
   exitCode: number | null
+  /** The signal that ended the agent, when a signal ended it. */
+  signal: string | null
   timedOut: boolean
   durationMs: number
   tokens: TokenUsage | null
@@ -94,10 +96,11 @@ export async function runAgent(
   const result = await exec(bin, [...args, prompt], { cwd, timeoutMs, graceMs })
   const rawOutput = result.stdout + result.stderr + (result.error ?? '')
   if (result.error !== null) {
-    return { exitCode: null, timedOut: false, durationMs: result.durationMs, ...NO_RESULT, rawOutput }
+    return { exitCode: null, signal: null, timedOut: false, durationMs: result.durationMs, ...NO_RESULT, rawOutput }
   }
   return {
     exitCode: result.exitCode,
+    signal: result.signal,
     timedOut: result.timedOut,
     durationMs: result.durationMs,
     ...parseResult(result.stdout),

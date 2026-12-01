@@ -28,11 +28,13 @@ function status(r: RunResult): string {
   const { agent } = r
   const reason = agent.timedOut
     ? 'timeout'
-    : agent.exitCode === null
-      ? 'did not start'
-      : agent.exitCode !== 0
-        ? `exit ${agent.exitCode}`
-        : 'is_error'
+    : agent.signal
+      ? `killed by signal ${agent.signal}`
+      : agent.exitCode === null
+        ? 'did not start'
+        : agent.exitCode !== 0
+          ? `exit ${agent.exitCode}`
+          : 'is_error'
   return `agent-failed (${reason})`
 }
 

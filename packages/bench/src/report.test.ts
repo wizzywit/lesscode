@@ -20,6 +20,7 @@ function result(over: {
   tokens?: TokenUsage | null
   cost?: number | null
   exitCode?: number | null
+  signal?: string | null
   timedOut?: boolean
   isError?: boolean | null
   measured?: boolean
@@ -37,6 +38,7 @@ function result(over: {
     agentVersion: '1.0.0',
     agent: {
       exitCode: over.exitCode === undefined ? 0 : over.exitCode,
+      signal: over.signal ?? null,
       timedOut: over.timedOut ?? false,
       durationMs: 90_000,
       tokens: over.tokens === undefined ? { input: 100, output: 50, cacheRead: 0, cacheCreation: 0 } : over.tokens,
@@ -96,12 +98,14 @@ describe('renderReport', () => {
       failed({ task: 'c', exitCode: 0, isError: true }),
       failed({ task: 'd', exitCode: null }),
       result({ task: 'e', status: 'setup-failed', passed: false, measured: false }),
+      failed({ task: 'f', exitCode: null, signal: 'SIGKILL' }),
     ])
     expect(md).toContain('| a | baseline | agent-failed (timeout) |')
     expect(md).toContain('| b | baseline | agent-failed (exit 3) |')
     expect(md).toContain('| c | baseline | agent-failed (is_error) |')
     expect(md).toContain('| d | baseline | agent-failed (did not start) |')
     expect(md).toContain('| e | baseline | setup-failed |')
+    expect(md).toContain('| f | baseline | agent-failed (killed by signal SIGKILL) |')
   })
 
   it('marks tasks whose tests already pass at base', () => {

@@ -3,6 +3,8 @@ import type { Readable } from 'node:stream'
 
 export interface ExecResult {
   exitCode: number | null
+  /** The signal that ended the process, when a signal ended it. */
+  signal: string | null
   timedOut: boolean
   durationMs: number
   stdout: string
@@ -65,7 +67,7 @@ export function exec(bin: string, args: string[], options: ExecOptions = {}): Pr
     try {
       child = spawn(bin, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
     } catch (err) {
-      resolve({ exitCode: null, timedOut: false, durationMs: Date.now() - start, stdout: '', stderr: '', error: message(err) })
+      resolve({ exitCode: null, signal: null, timedOut: false, durationMs: Date.now() - start, stdout: '', stderr: '', error: message(err) })
       return
     }
     const pid = child.pid
@@ -83,7 +85,7 @@ export function exec(bin: string, args: string[], options: ExecOptions = {}): Pr
             killTimer = setTimeout(() => killGroup(pid, 'SIGKILL'), graceMs)
           }, timeoutMs)
 
-    const finish = (exitCode: number | null, error: string | null): void => {
+    const finish = (exitCode: number | null, signal: string | null, error: string | null): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
@@ -99,6 +101,7 @@ export function exec(bin: string, args: string[], options: ExecOptions = {}): Pr
         for (const s of streams) s.destroy()
         resolve({
           exitCode,
+          signal,
           timedOut,
           durationMs: Date.now() - start,
           stdout: Buffer.concat(stdout).toString('utf8'),
@@ -108,8 +111,8 @@ export function exec(bin: string, args: string[], options: ExecOptions = {}): Pr
       })
     }
 
-    child.on('error', (err) => finish(null, err.message))
-    child.on('exit', (code) => finish(code, null))
+    child.on('error', (err) => finish(null, null, err.message))
+    child.on('exit', (code, signal) => finish(code, signal, null))
   })
 }
 

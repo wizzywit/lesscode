@@ -75,9 +75,23 @@ describe('runAgent', () => {
     expect(run.durationMs).toBeLessThan(2000)
   })
 
+  it('records the signal that killed the agent', async () => {
+    const run = await runAgent(fake('self-kill'), 'do it', cwd, 10_000)
+    expect(run.exitCode).toBeNull()
+    expect(run.timedOut).toBe(false)
+    expect(run.signal).toBe('SIGKILL')
+    expect(run.rawOutput).toContain('about to die')
+  })
+
+  it('records no signal for a normal exit', async () => {
+    const run = await runAgent(fake('crash'), 'do it', cwd, 10_000)
+    expect(run.signal).toBeNull()
+  })
+
   it('returns a record when the agent cannot start', async () => {
     const run = await runAgent({ command: ['parsimony-no-such-binary'] }, 'do it', cwd, 10_000)
     expect(run.exitCode).toBeNull()
+    expect(run.signal).toBeNull()
     expect(run.timedOut).toBe(false)
     expect(run.tokens).toBeNull()
     expect(run.costUsd).toBeNull()

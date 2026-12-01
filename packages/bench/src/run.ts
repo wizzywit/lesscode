@@ -55,7 +55,7 @@ const emptyMetrics = (task: BenchTask): RunMetrics => ({
   dependenciesFailingVetting: null,
 })
 
-const notRun: AgentRun = { exitCode: null, timedOut: false, durationMs: 0, ...NO_RESULT, rawOutput: '' }
+const notRun: AgentRun = { exitCode: null, signal: null, timedOut: false, durationMs: 0, ...NO_RESULT, rawOutput: '' }
 
 export const agentFailed = (agent: AgentRun): boolean =>
   agent.exitCode !== 0 || agent.timedOut || agent.isError === true
