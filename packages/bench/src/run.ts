@@ -52,7 +52,10 @@ async function clearTestCaches(dir: string): Promise<string[]> {
     let skip: string | null = null
     for (const part of parts) {
       current = join(current, part)
-      const info = await lstat(current).catch(() => null)
+      const info = await lstat(current).catch((err: NodeJS.ErrnoException) => {
+        if (err.code === 'ENOENT') return null
+        throw err
+      })
       if (!info) { skip = ''; break }
       if (info.isSymbolicLink() && current !== join(dir, path)) { skip = `${path}: a parent is a symlink`; break }
     }

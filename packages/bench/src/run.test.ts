@@ -466,6 +466,57 @@ describe('runBench', () => {
     }
   })
 
+  it('stops before the agent when a cache path cannot be inspected (lstat error other than ENOENT)', async () => {
+    config.keepWorkspaces = true
+    await writeHeldOutTask(
+      't11f',
+      { 'tests/check.sh': 'mkdir -p node_modules/.vite/vitest\nchmod 000 node_modules/.vite\nexit 1\n' },
+      { test: 'sh tests/check.sh' },
+    )
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    let ws: string | undefined
+    try {
+      const dir = await runBench(config, { task: 't11f', variant: 'a' })
+      const result = await read(dir, 't11f.a.json')
+      ws = result.workspace ?? undefined
+      expect(result.status).toBe('measure-error')
+      expect(result.agent.exitCode).toBeNull()
+      expect(result.errors.join('\n')).toMatch(/EACCES/)
+      await expect(stat(join(ws!, 'agent-out.ts'))).rejects.toThrow()
+    } finally {
+      if (ws) await chmod(join(ws, 'node_modules/.vite'), 0o755).catch(() => {})
+    }
+  })
+
+  it('skips and warns when the cache path itself resolves outside the workspace', async () => {
+    config.keepWorkspaces = true
+    const outside = await mkdtemp(join(originalTmp ?? '/tmp', 'bench-outside-'))
+    await writeFile(join(outside, 'keep.txt'), 'keep')
+    await writeHeldOutTask(
+      't11g',
+      { 'tests/check.sh': `mkdir -p node_modules/.vite && ln -s ${outside} node_modules/.vite/vitest\nexit 1\n` },
+      { test: 'sh tests/check.sh' },
+    )
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    try {
+      const dir = await runBench(config, { task: 't11g', variant: 'a' })
+      const result = await read(dir, 't11g.a.json')
+      expect(result.status).toBe('ok')
+      expect(await readFile(join(outside, 'keep.txt'), 'utf8')).toBe('keep')
+      expect(result.warnings.join('\n')).toContain('node_modules/.vite/vitest: resolves outside the workspace')
+    } finally {
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
+
+  it('proceeds to the agent when there are no test caches at all', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.status).toBe('ok')
+    expect(result.agent.exitCode).toBe(0)
+    expect(result.warnings.join('\n')).not.toContain('test cache not cleared')
+  })
+
   it('does not follow a symlinked cache parent out of the workspace', async () => {
     config.keepWorkspaces = true
     const outside = await mkdtemp(join(originalTmp ?? '/tmp', 'bench-outside-'))
