@@ -9,6 +9,7 @@ The first part built is the benchmark (`packages/bench`), which measures what an
 ### Prerequisites
 
 - Node 24 or later and pnpm 12.
+- Yarn 1 (or `corepack enable`): the Excalidraw tasks install with yarn.
 - The `claude` CLI, logged in. Runs are billed to that login.
 - Docker: four Odudu tasks run Postgres through testcontainers, so a Docker daemon must be running.
 - Network access: each run clones the task repository and the dependency metric queries the npm registry.
@@ -18,37 +19,47 @@ The first part built is the benchmark (`packages/bench`), which measures what an
 
 ```sh
 pnpm install
-pnpm bench run [--task <id>] [--variant <name>] [--config <path>]
+pnpm bench run [--task <id>] [--variant <name>] [--config <path>] [--reference]
 pnpm bench report <runDir> [<runDir>...] [--out <file>]
 ```
 
-`run` reads `bench.config.json`, runs every task (or the one named) with every variant (or the one named), and prints the run directory under `bench-results/`. Each run writes `<task>.<variant>.json` and `<task>.<variant>.patch` there.
+`run` reads `bench.config.json`, runs every task (or the one named) with every variant (or the one named), and prints the run directory under `bench-results/`. A `--task` or `--variant` that matches nothing stops with the list of valid names. Each run writes `<task>.<variant>.json`, `<task>.<variant>.patch`, and the output of the test runs before and after the agent as `<task>.<variant>.base-test.log` and `.final-test.log` (the last 1 MB of each). The variant order alternates from one task to the next, so prompt-cache warmth does not favour one variant. One line per finished run goes to stderr: `<task> <variant> <status> <tests passed> <cost>`.
+
+The run stops after 3 runs in a row with status `agent-infra-error` (rate or usage limit, overload, server or authentication error from the agent's API), so a spent quota does not turn the rest of the tasks into failures. The error names the run directory with the results so far.
+
+`run --reference` costs no tokens: instead of the agent, it applies each task's `bench/tasks/<id>/reference.patch` with `git apply` in the workspace, and writes to a run directory ending in `-reference`. Every task should come out `ok` with "Tests passed" yes; run it on the machine that will run the benchmark to check the clones, setup, test commands and held-out tests there.
 
 `report` prints a Markdown report. With one run directory it also writes `report.md` there. With several, each row names its run, a "Per task, across runs" section shows the medians and pass rate per task and variant, and nothing is written unless `--out` is given.
 
 ### Metrics
 
-- **Status:** `ok`, or why the run failed: workspace, setup, agent (timeout, exit code, signal, is_error), a measurement error, or `infra-error`. A test run that fails with a container or Docker error is retried once; if the retry fails the same way, the run is reported as `infra-error` and excluded from the pass rate, medians and sums.
+- **Status:** `ok`, or why the run failed: workspace, setup, agent (timeout, exit code, signal, is_error), `agent-infra-error`, a measurement error, or `infra-error`. A test run that fails with a container or Docker error is retried once; if the retry fails the same way, the run is `infra-error`. A run whose agent reports an API error (rate or usage limit, overload, 429, 529, 5xx, authentication failure) is `agent-infra-error`. ", test timeout" is added when the final test run timed out.
+- **Pass rate:** passed runs out of the runs in which the agent ran. Left out, and shown as "(k excluded)": `infra-error` and `agent-infra-error` runs, and runs that stopped before the agent (`workspace-failed`, `setup-failed`, a `measure-error` or `infra-error` before the agent). Any other failed run is a failed attempt.
+- **Medians and sums:** only runs with status `ok` and a known value; the rest are counted as "(k excluded)". The totals per variant show each size, duplicate, reuse and dependency figure twice: over all ok runs, and over passing runs (ok runs whose tests passed). The per-task section across runs uses passing runs and shows their number.
+- **Total spend:** the sum of the known cost of every run, whatever its status, per variant and over all variants.
 - **Tests passed:** the agent finished without error and the task's test command passed afterwards.
 - **Base tests pass:** the test command already passed before the agent started. For a task with held-out tests, this should be "no".
 - **Source +/-, source changed, net source:** lines added and deleted in source files, their sum, and added minus deleted. Lockfiles, generated files and snapshots are excluded.
-- **Test lines, docs +/-:** lines added and deleted in test files and in Markdown, counted apart from source.
-- **Duplicates added:** jscpd clone count after the agent minus before.
-- **Deps +, platform-covered, missing from registry:** dependencies added to any `package.json`, those the e18e replacement data says the platform or a micro utility covers, and those the npm registry does not know.
+- **Test lines, docs +/-:** lines added and deleted in test files and in Markdown, counted apart from source. Test files are `*.test.*` and `*.spec.*` code files and anything under a `tests`, `test`, `__tests__` or `__mocks__` folder.
+- **Duplicates added:** jscpd clone count after the agent minus before, in TypeScript source only: test files (the same globs as test lines) are ignored.
+- **Deps +, platform-covered, missing from registry:** dependency names that a changed `package.json` declares and no `package.json` at base declares, each name counted once however many manifests add it; those the e18e replacement data says the platform or a micro utility covers; and those the npm registry does not know.
 - **Reuse hits/expected:** expected helpers that gain net references in code files (.ts .tsx .js .jsx .mjs .cjs .mts .cts). This is a name-based proxy for reuse, not proof of it. If an agent moves logic into a new function and makes the old helper a thin wrapper, that refactor scores 0 reuse; the size and duplicate metrics still tell copying apart from extracting.
-- **Tokens:** input + output + cache read + cache creation, so cached tokens are included.
+- **Tokens:** input + output + cache read + cache creation, so cached tokens are included, summed over every model in Claude's `modelUsage` when it is there. The result also records the number of permission denials.
 - **Cost, wall time:** as reported by the agent, and the agent's run time.
-- **Warnings:** changes that can hide work from the metrics or change what the tests check, such as edits to `.gitignore`, test config or `.git/info`.
+- **Warnings:** changes that can hide work from the metrics or change what the tests check: edits to `.gitignore` or `.gitattributes`, to test config (`vitest.config.*`, `jest.config.*`, `vite.config.*`, `vitest.workspace.*`, `vitest.setup.*`, `setupTests.*`, `.dependency-cruiser.*`, `tsconfig*.json`), to the `scripts` of any `package.json`, to `.git/info` or `.git/config`, and added `jscpd:ignore` comments.
+- **Provenance:** each result records the model, the agent command, the variant's setup, the agent version and the parsimony commit the harness ran from. The report warns when one run directory holds more than one agent version.
 
 ### Isolation
 
 The harness closes the ways it knows of for the agent to hide work from the measurements, or for the harness's own environment to change them:
 
 - Each run gets its own checkout in a temporary directory whose path names no variant, so the agent cannot tell which variant it is. Only the pinned commit is fetched, without history, tags or a remote, so the agent cannot read later upstream changes.
-- `claude` runs with `--setting-sources project,local`, `--strict-mcp-config` and `--no-session-persistence`, so the user's own settings, MCP servers and session history do not reach the agent. The target repository's own CLAUDE.md and AGENTS.md still apply.
+- `claude` runs with `--setting-sources project,local`, `--strict-mcp-config` and `--no-session-persistence`, so the user's own settings, MCP servers and session history do not reach the agent, and with `--disallowedTools WebFetch,WebSearch`, so it cannot look the solution up. The target repository's own CLAUDE.md and AGENTS.md still apply.
+- The agent's environment has no `CLAUDE_CODE_*`, `MAX_THINKING_TOKENS`, `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL` or `ANTHROPIC_BASE_URL` variables, which would change the model, the endpoint or Claude Code's behaviour. Auth variables stay: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK` and `CLAUDE_CODE_USE_VERTEX`. Each result lists the names removed (never the values) and whether `ANTHROPIC_API_KEY` was set.
 - git runs without the user's global or system config, hooks, sparse checkout or inherited `GIT_*` variables. Every child process (agent, setup, tests, jscpd) starts without the variables that point git at another repository, index or config.
-- The diff and the dependency check read a fresh index of the whole workspace, so skip-worktree, assume-unchanged and sparse-checkout flags cannot hide edits. `.git/info` is restored before measuring.
-- Held-out tests are on disk only during the two test runs, which run with `CI=true` so a missing snapshot fails instead of being written. The held-out files are removed before the agent starts, and what the agent writes at their paths is not counted. Files the base test run leaves behind, such as caches, stay in the workspace, so they can still hint at the held-out tests; see the task rules in [bench/README.md](bench/README.md).
+- The diff and the dependency check read a fresh index of the whole workspace, so skip-worktree, assume-unchanged and sparse-checkout flags cannot hide edits. `.git/info` and `.git/config` are restored before measuring.
+- Held-out tests are on disk only during the two test runs, which run with `CI=true` so a missing snapshot fails instead of being written, and with `TZ=UTC`, `LANG=en_US.UTF-8` and `LC_ALL=en_US.UTF-8`. The held-out files are removed before the agent starts, and what the agent writes at their paths is not counted.
+- After the base test run, the harness deletes these test-runner caches, which record the test paths that ran: `node_modules/.vite/vitest`, `node_modules/.vitest`, `node_modules/.cache/jest` and `.jest-cache` (a cache behind a symlink that leads out of the workspace is skipped with a warning). Everything else the base test run leaves behind stays in the workspace, such as `*.tsbuildinfo` files, coverage reports and build output, so it can still hint at the held-out tests; see the task rules in [bench/README.md](bench/README.md).
 
 ### Cost
 

@@ -1,6 +1,6 @@
 # Benchmark tasks
 
-Each folder under `tasks/` holds one `task.json` (format: `BenchTask` in `packages/bench/src/task.ts`). A task is a feature request that a good solution builds on an existing helper. The prompt never names the helper. The benchmark checks whether the agent's patch uses it (`expectedReuse`). An entry counts as a hit when its `symbol`, or any name in its optional `alternatives`, gains net references as a whole identifier in source files: references on added lines minus those on removed lines, outside test and excluded files and outside definition lines (`function X`, `const X =`, `class X`). A patch that adds its own definition of the name does not count. Each entry counts once. This is a proxy for reuse, not proof of it.
+Each folder under `tasks/` holds one `task.json` (format: `BenchTask` in `packages/bench/src/task.ts`). A task is a feature request that a good solution builds on an existing helper. The prompt never names the helper. The benchmark checks whether the agent's patch uses it (`expectedReuse`). An entry counts as a hit when its `symbol`, or any name in its optional `alternatives`, gains net references as a whole identifier in code files (.ts .tsx .js .jsx .mjs .cjs .mts .cts): references on added lines minus those on removed lines, outside test and excluded files and outside definition lines (`function X`, `const X =`, `class X`). A patch that adds its own definition of the name does not count. Each entry counts once. This is a proxy for reuse, not proof of it.
 
 ## Tasks
 
@@ -52,7 +52,7 @@ Rules for held-out tests, because the agent works in the same workspace the base
 
 - No snapshot assertions, unless the `.snap` file is itself listed in `heldOut`. Tests run with `CI=true`, so a missing snapshot fails rather than being written, but a snapshot the base run could write would show the agent the expected output.
 - Do not depend on upstream history. The workspace holds only the pinned commit, with no history, tags or remote, so later commits are neither available to the tests nor visible to the agent. A test that needs them will fail.
-- Keep test names and file names neutral. Caches the base run leaves behind, such as `node_modules/.vite`, may record test names and paths, and the agent can read them.
+- Keep test names and file names neutral. The harness deletes `node_modules/.vite/vitest`, `node_modules/.vitest`, `node_modules/.cache/jest` and `.jest-cache` after the base run, but other files the base run leaves behind stay, such as `*.tsbuildinfo` files, coverage reports and build output, and the agent can read them.
 
 ### Validating a task without agent runs
 
@@ -70,4 +70,10 @@ Rules for held-out tests, because the agent works in the same workspace the base
 
    The result should have status `ok`, "Base tests pass" no and "Tests passed" no. This checks the clone, setup and test command, and that the held-out tests fail without the feature. It costs nothing, but it still clones the repository and runs setup.
 
-3. To check that the tests pass once the feature is in, apply a reference solution by hand in a workspace kept with `"keepWorkspaces": true` and run the `test` command there.
+3. Check that the tests pass once the feature is in: put the reference solution in the task folder as `reference.patch` (a `git diff` from the pinned commit) and run
+
+   ```sh
+   node packages/bench/src/cli.ts run --reference --task <id>
+   ```
+
+   It applies the patch with `git apply` in place of the agent and costs no tokens. The result, in a run directory ending in `-reference`, should have status `ok` and "Tests passed" yes. Without `--task`, it checks every task; do this on the machine that will run the benchmark before spending tokens.
