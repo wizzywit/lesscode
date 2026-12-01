@@ -5,6 +5,7 @@
   "type": "module",
   "license": "Apache-2.0",
   "dependencies": {
-    "@parsimony/core": "workspace:*"
+    "@parsimony/core": "workspace:*",
+    "jscpd": "5.4.3"
   }
 }
