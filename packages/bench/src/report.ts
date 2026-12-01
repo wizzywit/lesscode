@@ -22,6 +22,8 @@ function duration(ms: number): string {
 
 const sourceChanged = (r: RunResult): number | null =>
   r.metrics.size ? r.metrics.size.source.added + r.metrics.size.source.deleted : null
+const docsChanged = (r: RunResult): number | null =>
+  r.metrics.size ? r.metrics.size.docs.added + r.metrics.size.docs.deleted : null
 
 function status(r: RunResult): string {
   if (r.status !== 'agent-failed') return r.status
@@ -56,6 +58,7 @@ function resultRow(r: RunResult): string {
     num(sourceChanged(r)),
     num(m.netSourceLines),
     lines(m.size?.test),
+    lines(m.size?.docs),
     num(m.duplicatedBlocksAdded),
     num(m.dependenciesAdded),
     num(m.dependenciesCoveredByPlatform),
@@ -108,6 +111,7 @@ function variantTotals(variant: string, results: RunResult[]): string {
     row(['Tests already passing at base', String(results.filter((r) => r.metrics.testsPassedAtBase).length)]),
     row(['Median net source lines', medianOf(results, (r) => r.metrics.netSourceLines)]),
     row(['Median source lines changed', medianOf(results, sourceChanged)]),
+    row(['Docs lines changed', sumOf(results, docsChanged)]),
     row(['Duplicated blocks added', sumOf(results, (r) => r.metrics.duplicatedBlocksAdded)]),
     row(['Dependencies added', sumOf(results, (r) => r.metrics.dependenciesAdded)]),
     row(['Dependencies covered by platform', sumOf(results, (r) => r.metrics.dependenciesCoveredByPlatform)]),
@@ -121,7 +125,7 @@ function variantTotals(variant: string, results: RunResult[]): string {
 export function renderReport(results: RunResult[]): string {
   const header = [
     'Task', 'Variant', 'Status', 'Tests passed', 'Base tests pass', 'Source +/-', 'Source changed', 'Net source',
-    'Test lines', 'Duplicates added', 'Deps +', 'Platform-covered', 'Reuse hits/expected', 'Tokens', 'Cost',
+    'Test lines', 'Docs +/-', 'Duplicates added', 'Deps +', 'Platform-covered', 'Reuse hits/expected', 'Tokens', 'Cost',
     'Wall time', 'Warnings',
   ]
   const variants = [...new Set(results.map((r) => r.variant))]

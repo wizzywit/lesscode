@@ -15,6 +15,19 @@ describe('classifyPath', () => {
   })
 })
 
+describe('classifyPath docs', () => {
+  it('classifies markdown as docs', () => {
+    expect(classifyPath('README.md')).toBe('docs')
+    expect(classifyPath('docs/guide.mdx')).toBe('docs')
+  })
+  it('lets excluded win over docs', () => {
+    expect(classifyPath('generated/a.md')).toBe('excluded')
+  })
+  it('lets docs win over test', () => {
+    expect(classifyPath('src/__tests__/n.md')).toBe('docs')
+  })
+})
+
 describe('countNumstat', () => {
   it('sums lines per class', () => {
     const c = countNumstat('10\t2\tsrc/a.ts\n5\t0\tsrc/a.test.ts\n300\t40\tpnpm-lock.yaml\n')
@@ -22,6 +35,14 @@ describe('countNumstat', () => {
     expect(c.test).toEqual({ added: 5, deleted: 0 })
     expect(c.excluded).toEqual({ added: 300, deleted: 40 })
     expect(c.pureDeletion).toBe(false)
+  })
+  it('sums docs apart from source', () => {
+    const c = countNumstat('7\t1\tREADME.md\n2\t0\tsrc/a.ts\n3\t3\tdocs/x.mdx\n')
+    expect(c.docs).toEqual({ added: 10, deleted: 4 })
+    expect(c.source).toEqual({ added: 2, deleted: 0 })
+  })
+  it('does not flag pure deletion of only docs', () => {
+    expect(countNumstat('0\t20\tREADME.md\n').pureDeletion).toBe(false)
   })
   it('ignores carriage returns at line ends', () => {
     const count = countNumstat('3\t1\tsrc/a.test.ts\r\n2\t0\tpnpm-lock.yaml\r\n')

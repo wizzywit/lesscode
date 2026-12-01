@@ -1,7 +1,8 @@
-export type PathClass = 'source' | 'test' | 'excluded'
+export type PathClass = 'source' | 'test' | 'docs' | 'excluded'
 
 export interface SizeConfig {
   excluded: string[]
+  docs: string[]
   tests: string[]
 }
 
@@ -16,5 +17,6 @@ export const DEFAULT_SIZE_CONFIG: SizeConfig = {
     '**/__snapshots__/**',
     '**/*.snap',
   ],
+  docs: ['**/*.md', '**/*.mdx'],
   tests: ['**/*.test.ts?(x)', '**/*.spec.ts?(x)', '**/__tests__/**', 'tests/**'],
 }

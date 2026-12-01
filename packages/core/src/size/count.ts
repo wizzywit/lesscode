@@ -9,12 +9,14 @@ export interface LineCount {
 export interface SizeCount {
   source: LineCount
   test: LineCount
+  docs: LineCount
   excluded: LineCount
   pureDeletion: boolean
 }
 
 export function classifyPath(path: string, config: SizeConfig = DEFAULT_SIZE_CONFIG): PathClass {
   if (picomatch.isMatch(path, config.excluded, { dot: true })) return 'excluded'
+  if (picomatch.isMatch(path, config.docs, { dot: true })) return 'docs'
   if (picomatch.isMatch(path, config.tests, { dot: true })) return 'test'
   return 'source'
 }
@@ -31,6 +33,7 @@ export function countNumstat(numstat: string, config: SizeConfig = DEFAULT_SIZE_
   const count: SizeCount = {
     source: { added: 0, deleted: 0 },
     test: { added: 0, deleted: 0 },
+    docs: { added: 0, deleted: 0 },
     excluded: { added: 0, deleted: 0 },
     pureDeletion: false,
   }

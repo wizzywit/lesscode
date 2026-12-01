@@ -47,6 +47,9 @@ if (mode === 'json') {
   setTimeout(() => {}, 5000)
 } else if (mode === 'edit') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
+} else if (mode === 'edit-docs') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  writeFileSync('NOTES.md', '# Notes\n\nwhy\n')
 } else if (mode === 'edit-dep') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
   writeFileSync('package.json', '{"dependencies":{"left-pad":"1","@acme/tool":"1","@x/y":"1"}}\n')

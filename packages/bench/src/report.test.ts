@@ -12,6 +12,7 @@ function result(over: {
   base?: boolean | null
   added?: number
   deleted?: number
+  docsAdded?: number
   dup?: number | null
   deps?: number | null
   covered?: number | null
@@ -54,7 +55,7 @@ function result(over: {
       testCommandPassed: over.passed ?? true,
       testsPassedAtBase: over.base === undefined ? false : over.base,
       size: measured
-        ? { source: line(added, deleted), test: line(4, 0), excluded: line(0, 0), pureDeletion: false }
+        ? { source: line(added, deleted), test: line(4, 0), docs: line(over.docsAdded ?? 0, 0), excluded: line(0, 0), pureDeletion: false }
         : null,
       netSourceLines: measured ? added - deleted : null,
       duplicatedBlocksAdded: over.dup === undefined ? 0 : over.dup,
@@ -108,6 +109,18 @@ describe('renderReport', () => {
     expect(md).toContain('| f | baseline | agent-failed (killed by signal SIGKILL) |')
   })
 
+  it('shows docs lines per row and sums them per variant', () => {
+    const md = renderReport([
+      result({ task: 'a', docsAdded: 5 }),
+      result({ task: 'b', docsAdded: 2 }),
+      result({ task: 'c', status: 'setup-failed', passed: false, measured: false }),
+    ])
+    expect(md).toContain('| Test lines | Docs +/- |')
+    expect(md).toContain('| +4/-0 | +5/-0 |')
+    expect(md).toMatch(/\| c \|.*\| n\/a \| n\/a \|/)
+    expect(md).toContain('| Docs lines changed | 7 (1 excluded) |')
+  })
+
   it('marks tasks whose tests already pass at base', () => {
     const md = renderReport([result({ task: 'a', base: true }), result({ task: 'b', base: null })])
     expect(md).toMatch(/\| a \| baseline \| ok \| yes \| yes \|/)
@@ -153,7 +166,7 @@ describe('renderReport', () => {
 
   it('shows n/a for a run that was not measured', () => {
     const md = renderReport([result({ task: 'a', status: 'workspace-failed', passed: false, measured: false, dup: null, deps: null, covered: null, missing: null, hits: null })])
-    expect(md).toMatch(/\| a \| baseline \| workspace-failed \| no \| no \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a\/2 \|/)
+    expect(md).toMatch(/\| a \| baseline \| workspace-failed \| no \| no \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a\/2 \|/)
     expect(md).toMatch(/Median net source lines \| n\/a \(1 excluded\) \|/)
   })
 

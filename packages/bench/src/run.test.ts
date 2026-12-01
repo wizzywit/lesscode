@@ -155,6 +155,14 @@ describe('runBench', () => {
     expect(result.errors).toEqual([])
   })
 
+  it('counts docs apart from source', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'edit-docs'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.metrics.size?.docs).toEqual({ added: 3, deleted: 0 })
+    expect(result.metrics.size?.source).toEqual({ added: 1, deleted: 0 })
+    expect(result.metrics.netSourceLines).toBe(1)
+  })
+
   it('records whether the tests already pass at base', async () => {
     await writeTask('t5', { test: 'test -f agent-out.ts' }, commit, join(base, 'repo'))
     config.agent = { command: [process.execPath, FAKE, 'edit'] }
