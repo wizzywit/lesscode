@@ -43,6 +43,16 @@ describe('reuseHits', () => {
     expect(reuseHits('+++ b/slugify.ts', expected)).toBe(0)
   })
 
+  it('counts a hit through an alternative', () => {
+    const withAlt = [{ symbol: 'formatDate', from: 'x', alternatives: ['fmtDate'] }]
+    expect(reuseHits('+fmtDate(d)', withAlt)).toBe(1)
+  })
+
+  it('counts an entry once when symbol and alternative both appear', () => {
+    const withAlt = [{ symbol: 'formatDate', from: 'x', alternatives: ['fmtDate'] }]
+    expect(reuseHits('+formatDate(a)\n+fmtDate(b)', withAlt)).toBe(1)
+  })
+
   it('escapes regex characters in symbols', () => {
     expect(reuseHits('+a$b(1)', [{ symbol: 'a$b', from: 'x' }])).toBe(1)
   })

@@ -8,7 +8,7 @@ export interface BenchTask {
   prompt: string
   setup?: string
   test: string
-  expectedReuse: { symbol: string; from: string }[]
+  expectedReuse: { symbol: string; from: string; alternatives?: string[] }[]
   timeoutMinutes?: number
 }
 
@@ -43,7 +43,12 @@ function parseTask(folder: string, raw: unknown): BenchTask {
     if (typeof e?.symbol !== 'string' || typeof e.from !== 'string') {
       fail(folder, 'expectedReuse', `entry ${i} must have string "symbol" and "from"`)
     }
-    return { symbol: e.symbol, from: e.from }
+    const alternatives = e.alternatives
+    if (alternatives === undefined) return { symbol: e.symbol, from: e.from }
+    if (!Array.isArray(alternatives) || !alternatives.every((a) => typeof a === 'string' && a !== '')) {
+      fail(folder, 'expectedReuse', `entry ${i} "alternatives" must be an array of non-empty strings`)
+    }
+    return { symbol: e.symbol, from: e.from, alternatives: alternatives as string[] }
   })
 
   const timeout = obj.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES

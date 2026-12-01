@@ -68,7 +68,8 @@ export function reuseHits(patch: string, expected: BenchTask['expectedReuse']): 
     .split('\n')
     .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
     .join('\n')
-  return expected.filter(({ symbol }) =>
-    new RegExp(`(?<![\\w$])${escapeRegExp(symbol)}(?![\\w$])`).test(added),
-  ).length
+  const used = (name: string): boolean =>
+    new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`).test(added)
+  return expected.filter(({ symbol, alternatives = [] }) => [symbol, ...alternatives].some(used))
+    .length
 }

@@ -74,6 +74,21 @@ describe('loadTasks', () => {
     await expect(loadTasks(dir)).rejects.toThrow(/empty.*task\.json/)
   })
 
+  it('accepts alternatives on an expectedReuse entry', async () => {
+    const reuse = [{ symbol: 'a', from: 'x.ts', alternatives: ['b', 'c'] }]
+    const dir = await withTask('one', { ...valid, id: 'one', expectedReuse: reuse })
+    expect((await loadTasks(dir))[0]?.expectedReuse).toEqual(reuse)
+  })
+
+  it.each(['b', [''], [1]].map((alternatives) => [alternatives]))(
+    'rejects alternatives %j',
+    async (alternatives) => {
+      const reuse = [{ symbol: 'a', from: 'x.ts', alternatives }]
+      const dir = await withTask('one', { ...valid, id: 'one', expectedReuse: reuse })
+      await expect(loadTasks(dir)).rejects.toThrow(/one.*expectedReuse.*alternatives/)
+    },
+  )
+
   it('rejects a malformed expectedReuse entry', async () => {
     const dir = await withTask('one', { ...valid, id: 'one', expectedReuse: [{ symbol: 'x' }] })
     await expect(loadTasks(dir)).rejects.toThrow(/one.*expectedReuse/)

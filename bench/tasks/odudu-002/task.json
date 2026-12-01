@@ -6,7 +6,9 @@
   "setup": "pnpm install --frozen-lockfile",
   "test": "pnpm vitest run --project dom apps/admin-console/src/pages/audit",
   "expectedReuse": [
-    { "symbol": "bytesText", "from": "apps/admin-console/src/shared/lib/services/format.ts" },
-    { "symbol": "utf8Length", "from": "apps/admin-console/src/shared/lib/services/format.ts" }
+    {
+      "symbol": "bytesText",
+      "from": "apps/admin-console/src/shared/lib/services/format.ts"
+    }
   ]
 }

@@ -6,6 +6,12 @@
   "setup": "pnpm install --frozen-lockfile",
   "test": "pnpm vitest run --project unit packages/protocol-oidc",
   "expectedReuse": [
-    { "symbol": "lookupLocalised", "from": "packages/contracts/src/localised-text.ts" }
+    {
+      "symbol": "lookupLocalised",
+      "from": "packages/contracts/src/localised-text.ts",
+      "alternatives": [
+        "consentClientName"
+      ]
+    }
   ]
 }
