@@ -12,6 +12,8 @@ export interface BenchConfig {
   variants: Variant[]
   /** Passed to the agent as `--model <model>` when set. */
   model?: string
+  /** Keeps every workspace; by default only runs that are not ok keep theirs. */
+  keepWorkspaces?: boolean
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -41,6 +43,7 @@ export function parseBenchConfig(raw: unknown, source = 'bench.config.json'): Be
   const duplicate = names.find((n, i) => names.indexOf(n) !== i)
   if (duplicate !== undefined) fail('variants', `has the name "${duplicate}" twice`)
   if (raw.model !== undefined && !isText(raw.model)) fail('model', 'must be a non-empty string')
+  if (raw.keepWorkspaces !== undefined && typeof raw.keepWorkspaces !== 'boolean') fail('keepWorkspaces', 'must be true or false')
 
   const config: BenchConfig = {
     tasksDir: raw.tasksDir as string,
@@ -49,5 +52,6 @@ export function parseBenchConfig(raw: unknown, source = 'bench.config.json'): Be
     variants,
   }
   if (raw.model !== undefined) config.model = raw.model as string
+  if (raw.keepWorkspaces !== undefined) config.keepWorkspaces = raw.keepWorkspaces as boolean
   return config
 }

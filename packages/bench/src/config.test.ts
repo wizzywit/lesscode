@@ -18,6 +18,11 @@ describe('parseBenchConfig', () => {
     expect(parseBenchConfig({ ...valid, model: 'opus' }).model).toBe('opus')
   })
 
+  it('keeps an optional keepWorkspaces flag', () => {
+    expect(parseBenchConfig({ ...valid, keepWorkspaces: true }).keepWorkspaces).toBe(true)
+    expect(parseBenchConfig(valid)).not.toHaveProperty('keepWorkspaces')
+  })
+
   it.each([
     [null, '(root)'],
     [{ ...valid, tasksDir: 1 }, 'tasksDir'],
@@ -31,6 +36,7 @@ describe('parseBenchConfig', () => {
     [{ ...valid, variants: [{ name: 'a', setup: 3 }] }, 'variants[0].setup'],
     [{ ...valid, variants: [{ name: 'a' }, { name: 'a' }] }, 'variants'],
     [{ ...valid, model: 5 }, 'model'],
+    [{ ...valid, keepWorkspaces: 'yes' }, 'keepWorkspaces'],
   ])('rejects %j naming %s', (raw, field) => {
     expect(() => parseBenchConfig(raw, 'cfg.json')).toThrow(`cfg.json: "${field}"`)
   })

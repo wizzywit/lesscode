@@ -1,6 +1,6 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { countNumstat } from '@parsimony/core'
 import { type AgentConfig, type AgentRun, NO_RESULT, runAgent } from './agent.ts'
 import type { BenchConfig, Variant } from './config.ts'
@@ -106,7 +106,7 @@ interface RunContext {
   workspaceRoot: string
 }
 
-async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promise<void> {
+async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promise<RunResult> {
   const result: RunResult = {
     taskId: task.id,
     variant: variant.name,
@@ -120,10 +120,11 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     warnings: [],
     errors: [],
   }
-  const stop = (status: RunStatus, err: unknown): Promise<void> => {
+  const stop = async (status: RunStatus, err: unknown): Promise<RunResult> => {
     result.status = status
     result.errors.push(message(err))
-    return writeResult(ctx.runDir, result, '')
+    await writeResult(ctx.runDir, result, '')
+    return result
   }
 
   let dir: string
@@ -195,6 +196,23 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   if (agentFailed(result.agent)) result.status = 'agent-failed'
   else if (errors.length) result.status = 'measure-error'
   await writeResult(ctx.runDir, result, patch)
+  return result
+}
+
+/** Deletes the workspace of an ok run; a run that is not ok keeps it for inspection. */
+async function cleanUp(result: RunResult, keep: boolean): Promise<void> {
+  if (result.workspace === null) return
+  const name = `${result.taskId}.${result.variant}`
+  if (result.status !== 'ok') {
+    console.error(`kept workspace ${name} (${result.status}): ${result.workspace}`)
+    return
+  }
+  if (keep) return
+  try {
+    await rm(dirname(result.workspace), { recursive: true, force: true })
+  } catch (err) {
+    console.error(`could not delete workspace ${name}: ${message(err)}`)
+  }
 }
 
 export async function runBench(
@@ -216,7 +234,7 @@ export async function runBench(
     workspaceRoot,
   }
   for (const task of tasks) {
-    for (const variant of variants) await runOne(ctx, task, variant)
+    for (const variant of variants) await cleanUp(await runOne(ctx, task, variant), config.keepWorkspaces === true)
   }
   return runDir
 }

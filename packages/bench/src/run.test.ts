@@ -191,6 +191,7 @@ describe('runBench', () => {
   })
 
   it('runs each variant in its own neutral workspace', { timeout: 30_000 }, async () => {
+    config.keepWorkspaces = true
     config.variants = [{ name: 'with-parsimony' }, { name: 'b' }]
     const dir = await runBench(config, { task: 't1' })
     expect((await readdir(dir)).sort()).toEqual([
@@ -321,6 +322,7 @@ describe('runBench', () => {
   })
 
   it('measures files the agent hides with .git/info/exclude and restores it', async () => {
+    config.keepWorkspaces = true
     config.agent = { command: [process.execPath, FAKE, 'hide'] }
     const dir = await runBench(config, { task: 't1', variant: 'a' })
     const result = await read(dir, 't1.a.json')
@@ -408,6 +410,7 @@ describe('runBench', () => {
   })
 
   it('hides held-out files from the agent and does not count what it writes there', async () => {
+    config.keepWorkspaces = true
     await writeHeldOutTask('t11', { 'tests/check.sh': 'test -f agent-out.ts\n' }, { test: 'sh tests/check.sh' })
     config.agent = { command: [process.execPath, FAKE, 'probe-held-out'] }
     const dir = await runBench(config, { task: 't11', variant: 'a' })
@@ -422,6 +425,7 @@ describe('runBench', () => {
   })
 
   it('restores a held-out path to its base content before the agent', async () => {
+    config.keepWorkspaces = true
     await writeHeldOutTask('t12', { 'a.txt': 'held\n' }, { test: 'grep -q held a.txt' })
     config.agent = { command: [process.execPath, FAKE, 'edit'] }
     const dir = await runBench(config, { task: 't12', variant: 'a' })
@@ -438,5 +442,37 @@ describe('runBench', () => {
     const result = await read(await runBench(config, { task: 't13', variant: 'a' }), 't13.a.json')
     expect(result.metrics.testsPassedAtBase).toBe(true)
     expect(result.warnings).toContain('held-out tests already pass at base: task is not fail-to-pass')
+  })
+
+  it('deletes the workspace of an ok run and keeps its patch and result', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const dir = await runBench(config, { task: 't1', variant: 'a' })
+    const result = await read(dir, 't1.a.json')
+    expect(result.status).toBe('ok')
+    expect(await readdir(join(process.env.TMPDIR!, 'pcb-ws'))).toEqual([])
+    expect(await readFile(join(dir, 't1.a.patch'), 'utf8')).toContain('agent-out.ts')
+  })
+
+  it('keeps the workspace of a failed run and prints its path', async () => {
+    const logged: string[] = []
+    const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => void logged.push(args.join(' ')))
+    config.agent = { command: [process.execPath, FAKE, 'crash'] }
+    try {
+      const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+      expect(result.status).toBe('agent-failed')
+      expect(await readFile(join(result.workspace!, 'a.txt'), 'utf8')).toBe('one\n')
+      expect(logged.at(-1)).toContain(result.workspace!)
+      expect(logged.at(-1)).toContain('agent-failed')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('keeps every workspace when keepWorkspaces is set', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    config.keepWorkspaces = true
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.status).toBe('ok')
+    expect(await readFile(join(result.workspace!, 'agent-out.ts'), 'utf8')).toContain('x = 1')
   })
 })
