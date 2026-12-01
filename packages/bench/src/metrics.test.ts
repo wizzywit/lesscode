@@ -60,10 +60,9 @@ describe('countClones', () => {
   it('finds an added clone', async () => {
     const dir = await tmp()
     await writeFile(join(dir, 'a.ts'), fn('f'))
-    const before = await countClones(dir)
+    expect(await countClones(dir)).toBe(0)
     await writeFile(join(dir, 'b.ts'), fn('f'))
-    const after = await countClones(dir)
-    expect(after).toBeGreaterThanOrEqual(before + 1)
+    expect(await countClones(dir)).toBe(1)
   })
 
   it('returns 0 when there are no ts files', async () => {
