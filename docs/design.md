@@ -1,0 +1,141 @@
+# parsimony: design
+
+Working name. Check npm and GitHub availability before the first public release.
+
+## Problem
+
+AI coding agents write more code than a task needs. They duplicate existing code instead of reusing or generalizing it, and they open pull requests too large to review. Instructions in CLAUDE.md, AGENTS.md, or memory work only some of the time.
+
+Evidence:
+
+- GitClear 2026: duplicated blocks per million changed lines rose 81% from 2023; moved (refactored) code fell from 21% to 3.8% of changed lines. Vendor data, correlational. https://www.gitclear.com/write_only_mode_ai_research
+- RECAP (arXiv 2608.13292): across 28 approaches on SWE-bench Verified, the median approach changes 122% more than the developer patch; minimality prompts "can hardly reduce" this. https://arxiv.org/abs/2608.13292
+- Zhang et al. (arXiv 2409.20550): models prefer generating independent code over using existing functions. https://arxiv.org/html/2409.20550
+- Google engineering practices: about 100 lines is a reasonable change; 1,000 is usually too large. https://google.github.io/eng-practices/review/developer/small-cls.html
+
+Conclusion: the product enforces rules deterministically. It does not rely on prompting.
+
+## Product
+
+- Open source, Apache-2.0.
+- Agent-agnostic; tested most thoroughly with Claude Code.
+- TypeScript and React first.
+- Local-first: no hosted service in version 1.
+- Standalone pnpm monorepo with packages `core`, `cli`, `mcp`, `hooks`, `eslint-plugin`.
+
+## Version 1 capabilities
+
+### 1. Reuse first
+
+When the agent introduces a new exported symbol (function, component, hook, class, type), the engine searches for existing equivalents in layers:
+
+1. Symbol index built with the TypeScript compiler API: names, signatures, JSDoc, import graph. Cached on disk by file hash and updated incrementally.
+2. Structural clone check, wrapping jscpd. If the benchmark shows it misses renamed clones, evaluate dupehound or a normalization pass.
+3. Local code-embedding model for semantic candidates.
+4. LLM judge on the top few candidates only. Provider is configurable; the default is a small Claude model with the user's API key. Without a key, the judge is skipped and matches only warn.
+
+Layers 1 and 2 run on every edit. Layers 3 and 4 run only for new exported symbols.
+
+Outcome:
+
+- **Strong match:** block the write until the agent reuses the candidate or writes a reuse receipt explaining why it cannot.
+- **Weak match:** warn.
+- **Private helpers and small edits:** never blocked.
+
+Refactors that enable reuse (generalize X so the feature costs N lines instead of M) are proposed explicitly and land as their own first slice.
+
+- **Interactive session:** the developer approves the refactor.
+- **Autonomous run:** the refactor may proceed if it fits its own slice, stays under the cap, and passes the existing tests. It is flagged in the reuse report.
+
+### 2. Small, self-contained PRs
+
+Counted lines are additions plus deletions in non-generated source. Excluded: lockfiles, generated code, snapshots. Test files have their own cap.
+
+| Cap | Default | Effect |
+| --- | --- | --- |
+| Soft | 100 lines | Warn; the agent must justify going over |
+| Hard | 200 lines | Gate blocks |
+| Tests | 300 lines | Separate cap |
+| Pure deletion PR | relaxed | |
+
+All caps are configurable.
+
+Splitting happens at planning time:
+
+- The agent writes a plan: an ordered stack of slices, each with a goal, expected files, estimated size, and reuse candidates.
+- Order: refactor slices first, then the feature, then wiring.
+- The plan lives under `.git/` (never committed), is rendered into each PR or MR description, and is deleted when the stack merges.
+- Hooks warn on edits outside the current slice's files.
+- At stop, hooks check the slice's actual size. A slice over the cap must be re-planned.
+
+Stacks are plain git branches, each based on the previous one, with one PR or MR per branch via `gh` or `glab`. Adapters for `gh stack`, `glab stack`, and Graphite come later.
+
+Each PR or MR description gets a generated **Reuse report**:
+
+- new exported symbols;
+- candidates considered and why each was rejected;
+- refactors done to enable reuse.
+
+### 3. Less slop and current APIs
+
+- **Abstraction checks:** ESLint rules in `eslint-plugin-parsimony`. They flag single-use helpers, pass-through wrappers, options always set to one value, single-tiny-export files, and rethrow-only catch blocks. All rules are deterministic.
+- **Deprecated APIs:** run typescript-eslint `no-deprecated` after each edit and feed the results back to the agent.
+- **Current framework docs:** ensure the project's AGENTS.md points to bundled framework docs, for example `node_modules/next/dist/docs/` for Next.js 16.2 and later. Docs come from the framework itself, so the product does not build its own docs tool.
+
+## Delivery
+
+One engine and one config file, exposed three ways:
+
+1. **MCP server:** callable by any agent (find existing code for X, check change size). Optional for the agent, so it is not enforcement.
+2. **Hook adapters:** deterministic enforcement inside the agent loop. Order: Claude Code, Codex CLI, Copilot CLI and cloud agent, Gemini CLI. No cross-agent hook standard exists; Agent Plugins 1.0 states hooks are not portable. Claude Code, Codex, and Devin share event names and exit-2 semantics, so thin adapters over one engine are expected to suffice.
+3. **Pre-commit and CI gate:** the backstop for every agent and for humans. Aider (no hooks) is covered by this gate and its `--lint-cmd`.
+
+## Overrides
+
+- **Reuse block:** cleared by the agent's own reuse receipt.
+- **Hard size cap:** cleared only by a human PR label or MR approval. The agent cannot apply it.
+- **Config allowlist:** paths and patterns where new code is expected (migrations, generated clients, new route files).
+
+## Performance targets
+
+Measured on Odudu (pnpm/turbo monorepo, about 6,000 TypeScript files, about 744k lines):
+
+- Edit-time hook checks: under 2 s at p95.
+- Full gate: under 30 s.
+
+If the targets are missed, consider moving the index to Rust.
+
+## Evaluation
+
+The benchmark is built first. It has 15 to 20 tasks across Odudu and one or two public React/Next.js repos. The public repos must be active and typed, with tests that run in under 5 minutes and real review history.
+
+Each task runs twice: agent alone, then agent with parsimony. Metrics:
+
+- tests passing;
+- net lines changed;
+- duplicated blocks added;
+- new exported symbols that had an existing equivalent;
+- PR count and size;
+- tokens and wall time.
+
+Metric definitions follow RECAP and SlopCodeBench where they apply.
+
+## Build order
+
+1. Benchmark harness and baseline numbers.
+2. Symbol index, plus reuse search over MCP.
+3. Claude Code hooks: new-export block and reuse receipt.
+4. Size counter, gate, and PR reuse report.
+5. Stack planning and plain git branches.
+6. ESLint plugin.
+7. Codex, Copilot, and Gemini adapters.
+
+Each step is measured against the benchmark.
+
+## Out of scope for version 1
+
+- Hosted service.
+- Team dashboards.
+- Own documentation tool.
+- Languages other than TypeScript.
+- Rust engine.
