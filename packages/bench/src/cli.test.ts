@@ -21,6 +21,7 @@ const result = (taskId: string): RunResult => ({
   workspace: null,
   agentVersion: null,
   agent: { exitCode: 0, signal: null, timedOut: false, durationMs: 1000, ...NO_RESULT, rawOutput: '' },
+  agentEnv: { stripped: [], anthropicApiKeyPresent: false },
   metrics: {
     testsPassed: true,
     testCommandPassed: true,

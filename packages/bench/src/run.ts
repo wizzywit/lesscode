@@ -2,7 +2,9 @@ import { lstat, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { countNumstat } from '@parsimony/core'
-import { type AgentConfig, type AgentRun, NO_RESULT, runAgent } from './agent.ts'
+import {
+  type AgentConfig, type AgentEnvironment, type AgentRun, agentEnvironment, isAgentInfraError, NO_RESULT, runAgent,
+} from './agent.ts'
 import type { BenchConfig, Variant } from './config.ts'
 import { addedDependencies, missingFromRegistry, platformCovered, registryName, trustedScopes } from './deps.ts'
 import { exec, failure, message, sh, succeeded } from './exec.ts'
@@ -21,11 +23,13 @@ const VERSION_TIMEOUT_MS = 30000
 
 /**
  * `agent-failed`: the agent could not start, exited non-zero, timed out or reported an error.
+ * `agent-infra-error`: the agent reported an API error (rate or usage limit, overload, server or
+ * authentication error); the run says nothing about the agent.
  * `measure-error`: the agent finished but a measurement failed; see `errors`.
  * `infra-error`: a test run failed with a container or Docker error twice; the run says nothing about the agent.
  */
 export type RunStatus =
-  | 'ok' | 'workspace-failed' | 'setup-failed' | 'agent-failed' | 'measure-error' | 'infra-error'
+  | 'ok' | 'workspace-failed' | 'setup-failed' | 'agent-failed' | 'agent-infra-error' | 'measure-error' | 'infra-error'
 
 /** One run of the task's test command. `infra`: it failed with a container or Docker error. */
 export interface TestRecord {
@@ -43,6 +47,8 @@ export interface RunResult {
   workspace: string | null
   agentVersion: string | null
   agent: AgentRun
+  /** Variables removed from the agent's environment (names only) and whether an API key was set. */
+  agentEnv: Omit<AgentEnvironment, 'env'>
   metrics: RunMetrics
   /** Held-out files written for the final test run; 0 when the task has none. */
   heldOutApplied: number
@@ -190,6 +196,7 @@ async function writeResult(runDir: string, result: RunResult, patch: string): Pr
 
 interface RunContext {
   agent: AgentConfig
+  agentEnv: AgentEnvironment
   agentVersion: string | null
   runDir: string
   workspaceRoot: string
@@ -210,6 +217,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     workspace: null,
     agentVersion: ctx.agentVersion,
     agent: notRun,
+    agentEnv: { stripped: ctx.agentEnv.stripped, anthropicApiKeyPresent: ctx.agentEnv.anthropicApiKeyPresent },
     metrics: emptyMetrics(task),
     heldOutApplied: 0,
     infraRetries: 0,
@@ -278,7 +286,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   const restoreGitInfo = await attempt(() => guardGitInfo(dir))
   if (restoreGitInfo === undefined) return stop('measure-error', 'could not save .git/info before the agent')
 
-  result.agent = await runAgent(ctx.agent, task.prompt, dir, task.timeoutMinutes * 60000)
+  result.agent = await runAgent(ctx.agent, task.prompt, dir, task.timeoutMinutes * 60000, undefined, ctx.agentEnv.env)
 
   if (await attempt(restoreGitInfo)) result.warnings.push('changed .git/info (restored before measuring)')
   const agentWrote = await attempt(() => restorePaths(dir, heldOutBase))
@@ -319,11 +327,21 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     }
   }
 
-  if (agentFailed(result.agent)) result.status = 'agent-failed'
+  if (isAgentInfraError(result.agent)) result.status = 'agent-infra-error'
+  else if (agentFailed(result.agent)) result.status = 'agent-failed'
   else if (infraError) result.status = 'infra-error'
   else if (errors.length) result.status = 'measure-error'
   await writeResult(ctx.runDir, result, patch)
   return { result, home }
+}
+
+/** The bench stops after this many agent-infra-error runs in a row. */
+const AGENT_INFRA_STREAK_LIMIT = 3
+
+/** `<task> <variant> <status> <testsPassed> <cost>` */
+function progressLine({ taskId, variant, status, metrics, agent }: RunResult): string {
+  const cost = agent.costUsd === null ? 'n/a' : `$${agent.costUsd.toFixed(2)}`
+  return `${taskId} ${variant} ${status} ${metrics.testsPassed ? 'yes' : 'no'} ${cost}`
 }
 
 /** Deletes the workspace of an ok run; a run that is not ok keeps it for inspection. */
@@ -356,12 +374,26 @@ export async function runBench(
   const command = config.model ? [...config.agent.command, '--model', config.model] : config.agent.command
   const ctx: RunContext = {
     agent: { command },
+    agentEnv: agentEnvironment(),
     agentVersion: await agentVersion(config.agent.command),
     runDir,
     workspaceRoot,
   }
+  let infraStreak = 0
   for (const task of tasks) {
-    for (const variant of variants) await cleanUp(await runOne(ctx, task, variant), config.keepWorkspaces === true)
+    for (const variant of variants) {
+      const outcome = await runOne(ctx, task, variant)
+      await cleanUp(outcome, config.keepWorkspaces === true)
+      console.error(progressLine(outcome.result))
+      infraStreak = outcome.result.status === 'agent-infra-error' ? infraStreak + 1 : 0
+      if (infraStreak >= AGENT_INFRA_STREAK_LIMIT) {
+        throw new Error(
+          `stopped: ${infraStreak} runs in a row ended with agent-infra-error (rate or usage limit, overload, ` +
+            `server or authentication error from the agent's API); last error: ${outcome.result.agent.resultText ?? 'unknown'}. ` +
+            `Results so far are in ${runDir}`,
+        )
+      }
+    }
   }
   return runDir
 }

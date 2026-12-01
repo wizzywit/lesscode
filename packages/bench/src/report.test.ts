@@ -51,8 +51,12 @@ function result(over: {
       subtype: 'success',
       numTurns: 3,
       modelUsage: null,
+      apiErrorStatus: null,
+      resultText: null,
+      permissionDenials: null,
       rawOutput: '',
     },
+    agentEnv: { stripped: [], anthropicApiKeyPresent: false },
     metrics: {
       testsPassed: over.passed ?? true,
       testCommandPassed: over.passed ?? true,

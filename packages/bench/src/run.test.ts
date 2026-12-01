@@ -605,8 +605,9 @@ describe('runBench', () => {
       const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
       expect(result.status).toBe('agent-failed')
       expect(await readFile(join(result.workspace!, 'a.txt'), 'utf8')).toBe('one\n')
-      expect(logged.at(-1)).toContain(result.workspace!)
-      expect(logged.at(-1)).toContain('agent-failed')
+      const kept = logged.find((l) => l.startsWith('kept workspace'))
+      expect(kept).toContain(result.workspace!)
+      expect(kept).toContain('agent-failed')
     } finally {
       spy.mockRestore()
     }
@@ -664,6 +665,52 @@ describe('runBench', () => {
     const result = await read(await runBench(config, { task: 't17', variant: 'a' }), 't17.a.json')
     expect(result.status).toBe('ok')
     expect(await readdir(root)).toEqual(['ws-kept'])
+  })
+
+  describe('agent infrastructure errors', () => {
+    it('records a rate-limited agent as agent-infra-error', async () => {
+      config.agent = { command: [process.execPath, FAKE, 'rate-limit'] }
+      const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+      expect(result.status).toBe('agent-infra-error')
+      expect(result.metrics.testsPassed).toBe(false)
+    })
+
+    it('stops the bench after three agent-infra-error runs in a row', { timeout: 30_000 }, async () => {
+      for (const id of ['t40', 't41', 't42', 't43']) await writeTask(id, {}, commit, join(base, 'repo'))
+      await rm(join(base, 'tasks', 't1'), { recursive: true })
+      await rm(join(base, 'tasks', 't2'), { recursive: true })
+      config.agent = { command: [process.execPath, FAKE, 'rate-limit'] }
+      await expect(runBench(config, { variant: 'a' })).rejects.toThrow(/3 runs in a row.*agent-infra-error/)
+      const [dir] = await readdir(config.resultsDir)
+      expect((await readdir(join(config.resultsDir, dir))).filter((f) => f.endsWith('.json')).sort()).toEqual([
+        't40.a.json', 't41.a.json', 't42.a.json',
+      ])
+    })
+
+    it('prints one line per finished run', async () => {
+      const logged: string[] = []
+      const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => void logged.push(args.join(' ')))
+      config.agent = { command: [process.execPath, FAKE, 'json'] }
+      try {
+        await runBench(config, { task: 't1', variant: 'a' })
+      } finally {
+        spy.mockRestore()
+      }
+      expect(logged).toContain('t1 a ok yes $0.01')
+    })
+
+    it('strips model and endpoint variables from the agent environment and records their names', async () => {
+      process.env.MAX_THINKING_TOKENS = '1'
+      config.agent = { command: [process.execPath, FAKE, 'env'] }
+      try {
+        const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+        expect(result.agentEnv.stripped).toContain('MAX_THINKING_TOKENS')
+        expect(result.agentEnv.anthropicApiKeyPresent).toBe(process.env.ANTHROPIC_API_KEY !== undefined)
+        expect(result.agent.rawOutput).not.toContain('MAX_THINKING_TOKENS')
+      } finally {
+        delete process.env.MAX_THINKING_TOKENS
+      }
+    })
   })
 
   describe('test run records', () => {

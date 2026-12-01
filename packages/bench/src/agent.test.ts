@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { runAgent, totalTokens } from './agent.ts'
+import { AGENT_INFRA_PATTERNS, type AgentRun, agentEnvironment, isAgentInfraError, NO_RESULT, runAgent, totalTokens } from './agent.ts'
 
 const FAKE = fileURLToPath(new URL('../test-fixtures/fake-agent.mjs', import.meta.url))
 const cwd = process.cwd()
@@ -40,7 +40,9 @@ describe('runAgent', () => {
     expect(run.isError).toBe(false)
     expect(run.subtype).toBe('success')
     expect(run.numTurns).toBe(4)
-    expect(run.modelUsage).toEqual({ 'claude-test-model': { inputTokens: 120, outputTokens: 45 } })
+    expect(run.modelUsage).toEqual({
+      'claude-test-model': { inputTokens: 120, outputTokens: 45, cacheReadInputTokens: 1000, cacheCreationInputTokens: 200 },
+    })
     expect(run.rawOutput).toContain('starting')
   })
 
@@ -52,6 +54,30 @@ describe('runAgent', () => {
     expect(run.tokens).toEqual({ input: 1, output: 2, cacheRead: 0, cacheCreation: 0 })
     expect(run.costUsd).toBeNull()
     expect(run.modelUsage).toBeNull()
+  })
+
+  it('sums the tokens of every model in modelUsage and counts permission denials', async () => {
+    const run = await runAgent(fake('json-multi'), 'do it', cwd, 10_000)
+    expect(run.tokens).toEqual({ input: 17, output: 8, cacheRead: 100, cacheCreation: 70 })
+    expect(run.permissionDenials).toBe(2)
+  })
+
+  it('falls back to usage without modelUsage and records no denials when absent', async () => {
+    const run = await runAgent(fake('json-error'), 'do it', cwd, 10_000)
+    expect(run.tokens).toEqual({ input: 1, output: 2, cacheRead: 0, cacheCreation: 0 })
+    expect(run.permissionDenials).toBeNull()
+  })
+
+  it('records the API error status and the result text', async () => {
+    const run = await runAgent(fake('rate-limit'), 'do it', cwd, 10_000)
+    expect(run.apiErrorStatus).toBe(429)
+    expect(run.resultText).toContain('rate_limit_error')
+  })
+
+  it('passes the given environment to the agent', async () => {
+    const run = await runAgent(fake('env'), 'do it', cwd, 10_000, undefined, { PATH: process.env.PATH, ONLY_THIS: '1' })
+    expect(run.rawOutput).toContain('"ONLY_THIS"')
+    expect(run.rawOutput).not.toContain('"HOME"')
   })
 
   it('sums all four token counts', () => {
@@ -147,5 +173,63 @@ describe('runAgent', () => {
     expect(run.timedOut).toBe(false)
     expect(run.durationMs).toBeLessThan(3000)
     expect(run.rawOutput).toContain('escaped')
+  })
+})
+
+describe('isAgentInfraError', () => {
+  const agent = (over: Partial<AgentRun>): AgentRun => ({
+    exitCode: 1, signal: null, timedOut: false, durationMs: 1, ...NO_RESULT, isError: true, rawOutput: '', ...over,
+  })
+
+  it.each([
+    { resultText: 'API Error: Request rejected (429) · rate_limit_error' },
+    { resultText: 'Claude AI usage limit reached|1764633600' },
+    { resultText: 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}' },
+    { resultText: 'API Error: 500 {"type":"error","error":{"type":"api_error","message":"Internal server error"}}' },
+    { resultText: 'Invalid API key · Please run /login' },
+    { resultText: 'API Error: 401 {"type":"error","error":{"type":"authentication_error"}}' },
+    { apiErrorStatus: 503 },
+    { apiErrorStatus: 429 },
+    { subtype: 'error_rate_limit' },
+  ])('classifies %o as an infrastructure error', (over) => {
+    expect(isAgentInfraError(agent(over))).toBe(true)
+  })
+
+  it('does not classify an ordinary error or a run without is_error', () => {
+    expect(isAgentInfraError(agent({ subtype: 'error_max_turns' }))).toBe(false)
+    expect(isAgentInfraError(agent({ resultText: 'Tests still fail after 500 lines of changes' }))).toBe(false)
+    expect(isAgentInfraError(agent({ isError: false, resultText: 'rate limit' }))).toBe(false)
+    expect(isAgentInfraError(agent({ isError: null, resultText: 'rate limit' }))).toBe(false)
+  })
+
+  it('keeps the patterns in one constant', () => {
+    expect(AGENT_INFRA_PATTERNS.length).toBeGreaterThan(0)
+  })
+})
+
+describe('agentEnvironment', () => {
+  it('strips variables that change the model or endpoint and keeps auth', () => {
+    const { env, stripped, anthropicApiKeyPresent } = agentEnvironment({
+      PATH: '/bin',
+      ANTHROPIC_API_KEY: 'k',
+      ANTHROPIC_AUTH_TOKEN: 't',
+      CLAUDE_CODE_OAUTH_TOKEN: 'o',
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '1',
+      CLAUDE_CODE_ENTRYPOINT: 'cli',
+      MAX_THINKING_TOKENS: '2',
+      ANTHROPIC_MODEL: 'm',
+      ANTHROPIC_SMALL_FAST_MODEL: 's',
+      ANTHROPIC_BASE_URL: 'http://proxy',
+    })
+    expect(Object.keys(env).sort()).toEqual(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'PATH'])
+    expect(stripped).toEqual([
+      'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_ENTRYPOINT',
+      'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'MAX_THINKING_TOKENS',
+    ])
+    expect(anthropicApiKeyPresent).toBe(true)
+  })
+
+  it('reports a missing API key', () => {
+    expect(agentEnvironment({ PATH: '/bin' })).toEqual({ env: { PATH: '/bin' }, stripped: [], anthropicApiKeyPresent: false })
   })
 })

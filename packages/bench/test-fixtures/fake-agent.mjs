@@ -11,10 +11,35 @@ if (mode === 'json') {
     num_turns: 4,
     total_cost_usd: 0.01,
     usage: { input_tokens: 120, output_tokens: 45, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200 },
-    modelUsage: { 'claude-test-model': { inputTokens: 120, outputTokens: 45 } },
+    modelUsage: { 'claude-test-model': { inputTokens: 120, outputTokens: 45, cacheReadInputTokens: 1000, cacheCreationInputTokens: 200 } },
   }))
 } else if (mode === 'json-error') {
   console.log('{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":9,"usage":{"input_tokens":1,"output_tokens":2}}')
+} else if (mode === 'json-multi') {
+  console.log(JSON.stringify({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    total_cost_usd: 0.02,
+    usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100, cache_creation_input_tokens: 20 },
+    modelUsage: {
+      'claude-main': { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 100, cacheCreationInputTokens: 20 },
+      'claude-small': { inputTokens: 7, outputTokens: 3, cacheReadInputTokens: 0, cacheCreationInputTokens: 50 },
+    },
+    permission_denials: [{ tool_name: 'Bash' }, { tool_name: 'WebFetch' }],
+  }))
+} else if (mode === 'rate-limit') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  console.log(JSON.stringify({
+    type: 'result',
+    subtype: 'success',
+    is_error: true,
+    api_error_status: 429,
+    result: 'API Error: Request rejected (429) · rate_limit_error',
+    usage: { input_tokens: 1, output_tokens: 0 },
+  }))
+} else if (mode === 'env') {
+  console.log(JSON.stringify(Object.keys(process.env).sort()))
 } else if (mode === 'hide') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
   appendFileSync('.git/info/exclude', 'agent-out.ts\n')
