@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -112,5 +112,15 @@ describe('runTests', () => {
 
   it('returns false when the command exceeds the timeout', async () => {
     expect(await runTests('sleep 5', await tmp(), 200)).toBe(false)
+  })
+
+  it('kills the grandchildren of a test command on timeout', { timeout: 15_000 }, async () => {
+    const dir = await tmp()
+    const start = Date.now()
+    expect(await runTests('sleep 30 & echo $! > child.pid; wait', dir, 300)).toBe(false)
+    expect(Date.now() - start).toBeLessThan(3000)
+    const pid = Number(await readFile(join(dir, 'child.pid'), 'utf8'))
+    await new Promise((r) => setTimeout(r, 100))
+    expect(() => process.kill(pid, 0)).toThrow()
   })
 })

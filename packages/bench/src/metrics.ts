@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { SizeCount } from '@parsimony/core'
+import { sh, succeeded } from './exec.ts'
 import type { BenchTask } from './task.ts'
 
 const run = promisify(execFile)
@@ -58,12 +59,7 @@ export async function countClones(dir: string): Promise<number> {
 }
 
 export async function runTests(cmd: string, cwd: string, timeoutMs = 600000): Promise<boolean> {
-  try {
-    await run('sh', ['-c', cmd], { cwd, maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs })
-    return true
-  } catch {
-    return false
-  }
+  return succeeded(await sh(cmd, cwd, timeoutMs))
 }
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

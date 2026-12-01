@@ -9,7 +9,7 @@ export interface BenchTask {
   setup?: string
   test: string
   expectedReuse: { symbol: string; from: string; alternatives?: string[] }[]
-  timeoutMinutes?: number
+  timeoutMinutes: number
 }
 
 const DEFAULT_TIMEOUT_MINUTES = 30

@@ -1,6 +1,7 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
+import { killAll } from './exec.ts'
 import { renderReport } from './report.ts'
 import { type BenchConfig, type RunResult, runBench } from './run.ts'
 
@@ -38,6 +39,13 @@ async function main(argv: string[]): Promise<number> {
   }
   console.error(USAGE)
   return 1
+}
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    killAll()
+    process.exit(130)
+  })
 }
 
 process.exitCode = await main(process.argv.slice(2)).catch((err: unknown) => {

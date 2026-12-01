@@ -1,10 +1,34 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { runAgent } from './agent.ts'
 
 const FAKE = fileURLToPath(new URL('../test-fixtures/fake-agent.mjs', import.meta.url))
 const cwd = process.cwd()
-const fake = (mode: string) => ({ command: [process.execPath, FAKE, mode] })
+const fake = (mode: string, ...rest: string[]) => ({ command: [process.execPath, FAKE, mode, ...rest] })
+
+const dirs: string[] = []
+const pids: number[] = []
+const pidFile = async (): Promise<string> => {
+  const dir = await mkdtemp(join(tmpdir(), 'bench-agent-'))
+  dirs.push(dir)
+  return join(dir, 'pid')
+}
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+afterEach(async () => {
+  for (const pid of pids.splice(0)) if (alive(pid)) process.kill(pid, 'SIGKILL')
+  await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })))
+})
 
 describe('runAgent', () => {
   it('parses tokens and cost from Claude JSON output', async () => {
@@ -65,5 +89,27 @@ describe('runAgent', () => {
     expect(run.timedOut).toBe(false)
     expect(run.tokens).toBeNull()
     expect(run.rawOutput).not.toBe('')
+  })
+
+  it('kills the whole process tree on timeout even when it ignores SIGTERM', { timeout: 15_000 }, async () => {
+    const file = await pidFile()
+    const run = await runAgent(fake('hang-tree', file), 'do it', cwd, 300, 300)
+    const grandchild = Number(await readFile(file, 'utf8'))
+    pids.push(grandchild)
+    expect(run.timedOut).toBe(true)
+    expect(run.durationMs).toBeLessThan(3000)
+    expect(run.rawOutput).toContain('tree started')
+    await new Promise((r) => setTimeout(r, 100))
+    expect(alive(grandchild)).toBe(false)
+  })
+
+  it('does not wait for a detached grandchild that keeps stdout open', { timeout: 15_000 }, async () => {
+    const file = await pidFile()
+    const run = await runAgent(fake('escape', file), 'do it', cwd, 10_000)
+    pids.push(Number(await readFile(file, 'utf8')))
+    expect(run.exitCode).toBe(0)
+    expect(run.timedOut).toBe(false)
+    expect(run.durationMs).toBeLessThan(3000)
+    expect(run.rawOutput).toContain('escaped')
   })
 })

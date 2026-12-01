@@ -1,18 +1,15 @@
-import { execFile } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { promisify } from 'node:util'
 import { countNumstat } from '@parsimony/core'
+import { failure, sh, succeeded } from './exec.ts'
 import { type AgentConfig, type AgentRun, runAgent } from './agent.ts'
 import { addedDependencies, missingFromRegistry, platformCovered, registryName, trustedScopes } from './deps.ts'
 import { countClones, reuseHits, type RunMetrics, runTests } from './metrics.ts'
 import { type BenchTask, loadTasks } from './task.ts'
 import { captureDiff, prepareWorkspace } from './workspace.ts'
 
-const exec = promisify(execFile)
 const SETUP_TIMEOUT_MS = 600000
-const DEFAULT_TIMEOUT_MINUTES = 30
 
 export interface Variant {
   name: string
@@ -61,12 +58,8 @@ const failedAgent = (rawOutput: string): AgentRun => ({
 })
 
 async function runSetup(cmd: string, cwd: string): Promise<void> {
-  try {
-    await exec('sh', ['-c', cmd], { cwd, timeout: SETUP_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 })
-  } catch (err) {
-    const stderr = (err as { stderr?: string }).stderr ?? ''
-    throw new Error(`${message(err)}\n${stderr}`)
-  }
+  const result = await sh(cmd, cwd, SETUP_TIMEOUT_MS)
+  if (!succeeded(result)) throw new Error(failure(`setup "${cmd}"`, result))
 }
 
 async function dependencyMetrics(
@@ -145,7 +138,7 @@ async function runOne(
     }
   }
   const clonesBefore = await attempt(() => countClones(dir))
-  const timeoutMs = (task.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES) * 60000
+  const timeoutMs = task.timeoutMinutes * 60000
   try {
     agent = await runAgent(config.agent, task.prompt, dir, timeoutMs)
     const diff = await captureDiff(dir, task.commit)

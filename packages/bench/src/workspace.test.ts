@@ -21,6 +21,8 @@ const dirs: string[] = []
 let root: string
 let source: string
 let task: BenchTask
+let globalConfig: string
+const originalGlobal = process.env.GIT_CONFIG_GLOBAL
 
 beforeEach(async () => {
   const base = await mkdtemp(join(tmpdir(), 'bench-ws-'))
@@ -36,10 +38,13 @@ beforeEach(async () => {
   await writeFile(join(source, 'b.txt'), 'later\n')
   await git(source, 'add', '-A')
   await git(source, 'commit', '-q', '-m', 'second')
-  task = { id: 't1', repo: source, commit, prompt: 'p', test: 't', expectedReuse: [] }
+  task = { id: 't1', repo: source, commit, prompt: 'p', test: 't', expectedReuse: [], timeoutMinutes: 1 }
+  globalConfig = join(base, 'user-gitconfig')
 })
 
 afterEach(async () => {
+  if (originalGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL
+  else process.env.GIT_CONFIG_GLOBAL = originalGlobal
   await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })))
 })
 
@@ -72,5 +77,47 @@ describe('captureDiff', () => {
     const { numstat, patch } = await captureDiff(dir, task.commit)
     expect(numstat).toContain('2\t0\tdone.ts')
     expect(patch).toContain('+++ b/done.ts')
+  })
+})
+
+describe('git isolation', () => {
+  it('ignores the user global git config', async () => {
+    const ignore = join(globalConfig + '-ignore')
+    await writeFile(ignore, 'new.ts\n')
+    await writeFile(
+      globalConfig,
+      `[color]\n\tui = always\n[core]\n\texcludesFile = ${ignore}\n\tquotePath = true\n[diff]\n\tnoprefix = true\n`,
+    )
+    process.env.GIT_CONFIG_GLOBAL = globalConfig
+    const dir = await prepareWorkspace(task, 'base', root)
+    await writeFile(join(dir, 'new.ts'), 'a\nb\nc\n')
+    const { numstat, patch } = await captureDiff(dir, task.commit)
+    expect(numstat).toContain('3\t0\tnew.ts')
+    expect(patch).toContain('+++ b/new.ts')
+    expect(patch).not.toMatch(/\x1b\[/)
+  })
+
+  it('ignores diff and exclude settings the workspace config sets', async () => {
+    const dir = await prepareWorkspace(task, 'base', root)
+    const ignore = join(dir, '..', 'local-ignore')
+    await writeFile(ignore, 'new.ts\n')
+    await git(dir, 'config', 'core.excludesFile', ignore)
+    await git(dir, 'config', 'color.diff', 'always')
+    await git(dir, 'config', 'diff.external', 'false')
+    await git(dir, 'config', 'diff.noprefix', 'true')
+    await writeFile(join(dir, 'new.ts'), 'a\nb\nc\n')
+    const { numstat, patch } = await captureDiff(dir, task.commit)
+    expect(numstat).toContain('3\t0\tnew.ts')
+    expect(patch).toContain('+++ b/new.ts')
+    expect(patch).toContain('+a')
+    expect(patch).not.toMatch(/\x1b\[/)
+  })
+
+  it('does not quote non-ASCII paths', async () => {
+    const dir = await prepareWorkspace(task, 'base', root)
+    await writeFile(join(dir, 'grüße.ts'), 'x\n')
+    const { numstat, patch } = await captureDiff(dir, task.commit)
+    expect(numstat).toContain('1\t0\tgrüße.ts')
+    expect(patch).toContain('+++ b/grüße.ts')
   })
 })

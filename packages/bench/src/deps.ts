@@ -1,10 +1,8 @@
-import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { microUtilsReplacements, nativeReplacements } from 'module-replacements'
+import { DIFF_FLAGS, git } from './exec.ts'
 
-const run = promisify(execFile)
 const REGISTRY = 'https://registry.npmjs.org/'
 const REQUEST_TIMEOUT_MS = 15000
 
@@ -16,14 +14,6 @@ export interface AddedDependency {
 }
 
 type Manifest = { dependencies?: unknown; devDependencies?: unknown }
-
-async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
-    cwd,
-    maxBuffer: 64 * 1024 * 1024,
-  })
-  return stdout
-}
 
 function parseManifest(text: string): Manifest | null {
   try {
@@ -40,7 +30,7 @@ const entries = (value: unknown): [string, string][] =>
     : []
 
 async function changedManifests(dir: string, baseCommit: string): Promise<string[]> {
-  const changed = await git(dir, ['diff', '--name-only', '--no-renames', '-z', baseCommit])
+  const changed = await git(dir, ['diff', '--name-only', ...DIFF_FLAGS, '-z', baseCommit])
   const untracked = await git(dir, ['ls-files', '--others', '--exclude-standard', '-z'])
   const paths = [...changed.split('\0'), ...untracked.split('\0')]
   return [...new Set(paths)].filter(isManifestPath)
@@ -52,7 +42,7 @@ function isManifestPath(path: string): boolean {
 }
 
 async function movedFromDeleted(dir: string, baseCommit: string): Promise<Set<string>> {
-  const deleted = await git(dir, ['diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', baseCommit])
+  const deleted = await git(dir, ['diff', '--name-only', ...DIFF_FLAGS, '--diff-filter=D', '-z', baseCommit])
   const names = new Set<string>()
   for (const path of deleted.split('\0').filter(isManifestPath)) {
     const manifest = parseManifest(await git(dir, ['show', `${baseCommit}:${path}`]).catch(() => ''))

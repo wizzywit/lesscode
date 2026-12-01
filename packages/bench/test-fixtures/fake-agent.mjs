@@ -1,4 +1,5 @@
-import { writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
 const [mode] = process.argv.slice(2)
 
 if (mode === 'json') {
@@ -24,4 +25,24 @@ if (mode === 'json') {
 } else if (mode === 'edit-dep') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
   writeFileSync('package.json', '{"dependencies":{"left-pad":"1","@acme/tool":"1","@x/y":"1"}}\n')
+}
+
+if (mode === 'hang-tree') {
+  process.on('SIGTERM', () => {})
+  const child = spawn(
+    process.execPath,
+    ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"],
+    { stdio: ['ignore', 'inherit', 'inherit'] },
+  )
+  writeFileSync(process.argv[3], String(child.pid))
+  console.log('tree started')
+  setInterval(() => {}, 1000)
+} else if (mode === 'escape') {
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], {
+    stdio: ['ignore', 'inherit', 'inherit'],
+    detached: true,
+  })
+  writeFileSync(process.argv[3], String(child.pid))
+  child.unref()
+  console.log('escaped')
 }

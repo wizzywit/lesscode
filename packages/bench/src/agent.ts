@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from 'node:child_process'
+import { exec } from './exec.ts'
 
 export interface AgentConfig {
   command: string[]
@@ -12,8 +12,6 @@ export interface AgentRun {
   costUsd: number | null
   rawOutput: string
 }
-
-const KILL_GRACE_MS = 5000
 
 const num = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null
@@ -38,63 +36,24 @@ function parseUsage(stdout: string): Pick<AgentRun, 'tokens' | 'costUsd'> {
   }
 }
 
-export function runAgent(
+export async function runAgent(
   config: AgentConfig,
   prompt: string,
   cwd: string,
   timeoutMs: number,
+  graceMs?: number,
 ): Promise<AgentRun> {
-  const start = Date.now()
-  return new Promise((resolve) => {
-    const [bin, ...args] = config.command
-    let stdout = ''
-    let stderr = ''
-    let timedOut = false
-    let settled = false
-    let killTimer: NodeJS.Timeout | undefined
-
-    let child: ChildProcess
-    try {
-      child = spawn(bin, [...args, prompt], { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
-    } catch (err) {
-      resolve({
-        exitCode: null,
-        timedOut: false,
-        durationMs: Date.now() - start,
-        tokens: null,
-        costUsd: null,
-        rawOutput: err instanceof Error ? err.message : String(err),
-      })
-      return
-    }
-    child.stdout!.on('data', (d: Buffer) => { stdout += d })
-    child.stderr!.on('data', (d: Buffer) => { stderr += d })
-
-    const timer = setTimeout(() => {
-      timedOut = true
-      child.kill('SIGTERM')
-      killTimer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS)
-    }, timeoutMs)
-
-    const finish = (run: Omit<AgentRun, 'durationMs'>): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      clearTimeout(killTimer)
-      resolve({ ...run, durationMs: Date.now() - start })
-    }
-
-    child.on('error', (err) =>
-      finish({
-        exitCode: null,
-        timedOut: false,
-        tokens: null,
-        costUsd: null,
-        rawOutput: stdout + stderr + err.message,
-      }),
-    )
-    child.on('close', (code) =>
-      finish({ exitCode: code, timedOut, ...parseUsage(stdout), rawOutput: stdout + stderr }),
-    )
-  })
+  const [bin, ...args] = config.command
+  const result = await exec(bin, [...args, prompt], { cwd, timeoutMs, graceMs })
+  const rawOutput = result.stdout + result.stderr + (result.error ?? '')
+  if (result.error !== null) {
+    return { exitCode: null, timedOut: false, durationMs: result.durationMs, tokens: null, costUsd: null, rawOutput }
+  }
+  return {
+    exitCode: result.exitCode,
+    timedOut: result.timedOut,
+    durationMs: result.durationMs,
+    ...parseUsage(result.stdout),
+    rawOutput,
+  }
 }

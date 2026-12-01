@@ -1,19 +1,7 @@
-import { execFile } from 'node:child_process'
 import { mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
+import { DIFF_FLAGS, git } from './exec.ts'
 import type { BenchTask } from './task.ts'
-
-const run = promisify(execFile)
-const MAX_BUFFER = 256 * 1024 * 1024
-
-async function git(cwd: string | undefined, args: string[]): Promise<string> {
-  const { stdout } = await run('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
-    cwd,
-    maxBuffer: MAX_BUFFER,
-  })
-  return stdout
-}
 
 export async function prepareWorkspace(task: BenchTask, variant: string, root: string): Promise<string> {
   const dir = await mkdtemp(join(root, `${task.id}-${variant}-`))
@@ -27,7 +15,7 @@ export async function captureDiff(
   baseCommit: string,
 ): Promise<{ numstat: string; patch: string }> {
   await git(dir, ['add', '-A'])
-  const numstat = await git(dir, ['diff', '--cached', '--numstat', baseCommit])
-  const patch = await git(dir, ['diff', '--cached', baseCommit])
+  const numstat = await git(dir, ['diff', '--cached', '--numstat', ...DIFF_FLAGS, baseCommit])
+  const patch = await git(dir, ['diff', '--cached', ...DIFF_FLAGS, '--src-prefix=a/', '--dst-prefix=b/', baseCommit])
   return { numstat, patch }
 }

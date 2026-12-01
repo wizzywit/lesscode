@@ -94,7 +94,7 @@ describe('runBench', () => {
     const dir = await runBench(config, { task: 't2', variant: 'a' })
     const result = await read(dir, 't2.a.json')
     expect(result.agent).toMatchObject({ exitCode: null, timedOut: false, durationMs: 0, tokens: null, costUsd: null })
-    expect(result.agent.rawOutput).toContain('Command failed')
+    expect(result.agent.rawOutput).toContain('setup "exit 1" exited with 1')
     expect(result.metrics.testsPassed).toBe(false)
     expect(result.metrics.size.source.added).toBe(0)
   })
