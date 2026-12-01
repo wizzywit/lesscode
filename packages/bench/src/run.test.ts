@@ -251,7 +251,7 @@ describe('runBench', () => {
     expect(result.metrics.size?.source.added).toBe(1)
   })
 
-  it('counts clones and checks the tests at base before the agent runs', async () => {
+  it('counts clones at base after the base test run', async () => {
     const order: string[] = []
     vi.mocked(countClones).mockImplementation(async () => {
       order.push('clones')
@@ -262,10 +262,45 @@ describe('runBench', () => {
       return true
     })
     config.agent = { command: [process.execPath, FAKE, 'edit'] }
-    await runBench(config, { task: 't1', variant: 'a' })
-    expect(order).toEqual(['clones', 'tests', 'clones', 'tests'])
-    vi.mocked(countClones).mockReset()
-    vi.mocked(runTests).mockReset()
+    try {
+      await runBench(config, { task: 't1', variant: 'a' })
+    } finally {
+      vi.mocked(countClones).mockReset()
+      vi.mocked(runTests).mockReset()
+    }
+    expect(order).toEqual(['tests', 'clones', 'clones', 'tests'])
+  })
+
+  it('does not count a clone the base test run leaves behind', { timeout: 30_000 }, async () => {
+    const repo = join(base, 'clone-repo')
+    await mkdir(repo)
+    await git(repo, 'init', '-q')
+    await writeFile(join(repo, 'a.ts'), fn('f'))
+    await git(repo, 'add', '-A')
+    await git(repo, 'commit', '-q', '-m', 'first')
+    await writeTask('t8', { test: 'cp a.ts artifact.ts' }, await git(repo, 'rev-parse', 'HEAD'), repo)
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't8', variant: 'a' }), 't8.a.json')
+    expect(result.metrics.duplicatedBlocksAdded).toBe(0)
+  })
+
+  it('writes a measure-error result when .git/info cannot be read before the agent', async () => {
+    await writeTask('t9', { setup: 'echo x > .git/info/locked && chmod 000 .git/info/locked' }, commit, join(base, 'repo'))
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't9', variant: 'a' }), 't9.a.json')
+    expect(result.status).toBe('measure-error')
+    expect(result.errors.join('\n')).toContain('EACCES')
+    expect(result.agent.exitCode).toBeNull()
+  })
+
+  it('writes a measure-error result when .git/info cannot be read after the agent', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'lock-info'] }
+    const dir = await runBench(config, { task: 't1', variant: 'a' })
+    const result = await read(dir, 't1.a.json')
+    expect(result.status).toBe('measure-error')
+    expect(result.agent.exitCode).toBe(0)
+    expect(result.errors.join('\n')).toContain('EACCES')
+    expect(result.metrics.size?.source.added).toBe(1)
   })
 
   it('measures files the agent hides with .git/info/exclude and restores it', async () => {

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, readFileSync, writeFileSync } from 'node:fs'
 const [mode] = process.argv.slice(2)
 
 if (mode === 'json') {
@@ -21,6 +21,13 @@ if (mode === 'json') {
 } else if (mode === 'hide-clone') {
   writeFileSync('b.ts', readFileSync('a.ts'))
   appendFileSync('.git/info/exclude', 'b.ts\n')
+} else if (mode === 'lock-info') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  writeFileSync('.git/info/locked', 'x\n')
+  chmodSync('.git/info/locked', 0o000)
+} else if (mode === 'self-kill') {
+  console.log('about to die')
+  process.kill(process.pid, 'SIGKILL')
 } else if (mode === 'argv') {
   console.log(JSON.stringify(process.argv.slice(3)))
 } else if (mode === 'text') {

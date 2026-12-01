@@ -147,15 +147,16 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     }
   }
 
-  const clonesBefore = await attempt(() => countClones(dir))
   metrics.testsPassedAtBase = await runTests(task.test, dir)
   const base = await attempt(() => snapshotTree(dir))
+  const clonesBefore = await attempt(() => countClones(dir))
   if (base === undefined) return stop('measure-error', 'could not record the workspace before the agent')
-  const restoreGitInfo = await guardGitInfo(dir)
+  const restoreGitInfo = await attempt(() => guardGitInfo(dir))
+  if (restoreGitInfo === undefined) return stop('measure-error', 'could not save .git/info before the agent')
 
   result.agent = await runAgent(ctx.agent, task.prompt, dir, task.timeoutMinutes * 60000)
 
-  if (await restoreGitInfo()) result.warnings.push('changed .git/info (restored before measuring)')
+  if (await attempt(restoreGitInfo)) result.warnings.push('changed .git/info (restored before measuring)')
   let patch = ''
   const diff = await attempt(() => captureDiff(dir, base))
   if (diff) {
