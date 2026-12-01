@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { classifyPath, type SizeCount } from '@parsimony/core'
-import { exec, failure, sh, succeeded } from './exec.ts'
+import { exec, failure, inheritedEnv, sh, succeeded } from './exec.ts'
 import type { BenchTask } from './task.ts'
 
 const require = createRequire(import.meta.url)
@@ -58,7 +58,7 @@ export async function countClones(dir: string): Promise<number> {
         '--silent',
         resolve(dir),
       ],
-      { cwd: out, timeoutMs: JSCPD_TIMEOUT_MS, env: { ...process.env, HOME: out, XDG_CONFIG_HOME: out } },
+      { cwd: out, timeoutMs: JSCPD_TIMEOUT_MS, env: { ...inheritedEnv(), HOME: out, XDG_CONFIG_HOME: out } },
     )
     if (!succeeded(result)) throw new Error(failure('jscpd', result))
     const report = JSON.parse(await readFile(join(out, 'jscpd-report.json'), 'utf8')) as {

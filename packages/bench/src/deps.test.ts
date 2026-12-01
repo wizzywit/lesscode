@@ -43,6 +43,13 @@ describe('addedDependencies', () => {
     expect(await addedDependencies(dir, base)).toEqual([{ name: 'b', dev: false, manifest: 'package.json', spec: '2' }])
   })
 
+  it('finds a dependency added to a manifest the agent marked skip-worktree', async () => {
+    const { dir, base } = await repo({ 'package.json': manifest({ a: '1' }) })
+    await git(dir, 'update-index', '--skip-worktree', 'package.json')
+    await write(dir, 'package.json', manifest({ a: '1', b: '2' }))
+    expect(await addedDependencies(dir, base)).toEqual([{ name: 'b', dev: false, manifest: 'package.json', spec: '2' }])
+  })
+
   it('flags devDependencies', async () => {
     const { dir, base } = await repo({ 'package.json': manifest({ a: '1' }) })
     await write(dir, 'package.json', manifest({ a: '1' }, { vitest: '3' }))

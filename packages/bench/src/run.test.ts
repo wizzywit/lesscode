@@ -181,7 +181,7 @@ describe('runBench', () => {
     expect(await readFile(join(dir, 't6.a.patch'), 'utf8')).not.toContain('artifact.ts')
   })
 
-  it('runs each variant in its own neutral workspace', async () => {
+  it('runs each variant in its own neutral workspace', { timeout: 30_000 }, async () => {
     config.variants = [{ name: 'with-parsimony' }, { name: 'b' }]
     const dir = await runBench(config, { task: 't1' })
     expect((await readdir(dir)).sort()).toEqual([

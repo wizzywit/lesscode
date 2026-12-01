@@ -43,6 +43,21 @@ export function killAll(): void {
   for (const pid of live) killGroup(pid, 'SIGKILL')
 }
 
+/** Variables that point git at another repository, index or config. */
+const GIT_REDIRECTS = new Set([
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_COMMON_DIR', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
+])
+
+/** The harness's environment without git redirects, for children that start git themselves. */
+export function inheritedEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [name, value] of Object.entries(process.env)) {
+    if (!GIT_REDIRECTS.has(name) && !/^GIT_CONFIG_(KEY|VALUE)_/.test(name)) env[name] = value
+  }
+  return env
+}
+
 const closed = (stream: Readable): Promise<void> =>
   new Promise((resolve) => {
     if (stream.closed || stream.destroyed) resolve()
@@ -51,10 +66,11 @@ const closed = (stream: Readable): Promise<void> =>
 
 /**
  * Runs a command in its own process group. A timeout kills the whole group, and the result
- * does not wait for descendants that outlive the command and keep its output open.
+ * does not wait for descendants that outlive the command and keep its output open. Without
+ * `env`, the child gets `inheritedEnv()`.
  */
 export function exec(bin: string, args: string[], options: ExecOptions = {}): Promise<ExecResult> {
-  const { cwd, env, timeoutMs, graceMs = DEFAULT_GRACE_MS } = options
+  const { cwd, env = inheritedEnv(), timeoutMs, graceMs = DEFAULT_GRACE_MS } = options
   const start = Date.now()
   return new Promise((resolve) => {
     const stdout: Buffer[] = []
@@ -139,6 +155,7 @@ const GIT_FLAGS = [
   '-c', 'core.excludesFile=',
   '-c', 'core.attributesFile=',
   '-c', 'core.bigFileThreshold=2g',
+  '-c', 'core.sparseCheckout=false',
 ]
 
 /** Flags for every diff the harness reads. */

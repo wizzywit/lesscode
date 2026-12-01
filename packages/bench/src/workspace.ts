@@ -20,7 +20,7 @@ export async function prepareWorkspace(task: BenchTask, root: string): Promise<s
  * environment to `use`. Flags in the agent's own index, such as skip-worktree or
  * assume-unchanged, cannot hide edits, and the agent's index is left as it is.
  */
-async function withFreshIndex<T>(
+export async function withFreshIndex<T>(
   dir: string,
   seed: string,
   use: (env: Record<string, string>) => Promise<T>,

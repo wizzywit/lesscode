@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { microUtilsReplacements, nativeReplacements } from 'module-replacements'
 import { DIFF_FLAGS, git } from './exec.ts'
+import { withFreshIndex } from './workspace.ts'
 
 const REGISTRY = 'https://registry.npmjs.org/'
 const REQUEST_TIMEOUT_MS = 15000
@@ -29,11 +30,15 @@ const entries = (value: unknown): [string, string][] =>
     ? Object.entries(value).map(([name, spec]) => [name, String(spec)])
     : []
 
-async function changedManifests(dir: string, baseCommit: string): Promise<string[]> {
-  const changed = await git(dir, ['diff', '--name-only', ...DIFF_FLAGS, '-z', baseCommit])
-  const untracked = await git(dir, ['ls-files', '--others', '--exclude-standard', '-z'])
-  const paths = [...changed.split('\0'), ...untracked.split('\0')]
-  return [...new Set(paths)].filter(isManifestPath)
+/** Changed and deleted manifests, read from a fresh index so flags in the agent's index cannot hide them. */
+async function changedManifests(dir: string, baseCommit: string): Promise<{ changed: string[]; deleted: string[] }> {
+  return withFreshIndex(dir, baseCommit, async (env) => {
+    const changed = await git(dir, ['diff', '--cached', '--name-only', ...DIFF_FLAGS, '-z', baseCommit], env)
+    const untracked = await git(dir, ['ls-files', '--others', '--exclude-standard', '-z'], env)
+    const deleted = await git(dir, ['diff', '--cached', '--name-only', ...DIFF_FLAGS, '--diff-filter=D', '-z', baseCommit], env)
+    const paths = [...changed.split('\0'), ...untracked.split('\0')]
+    return { changed: [...new Set(paths)].filter(isManifestPath), deleted: deleted.split('\0').filter(isManifestPath) }
+  })
 }
 
 function isManifestPath(path: string): boolean {
@@ -41,10 +46,9 @@ function isManifestPath(path: string): boolean {
   return parts.at(-1) === 'package.json' && !parts.includes('node_modules')
 }
 
-async function movedFromDeleted(dir: string, baseCommit: string): Promise<Set<string>> {
-  const deleted = await git(dir, ['diff', '--name-only', ...DIFF_FLAGS, '--diff-filter=D', '-z', baseCommit])
+async function movedFromDeleted(dir: string, baseCommit: string, deleted: string[]): Promise<Set<string>> {
   const names = new Set<string>()
-  for (const path of deleted.split('\0').filter(isManifestPath)) {
+  for (const path of deleted) {
     const manifest = parseManifest(await git(dir, ['show', `${baseCommit}:${path}`]).catch(() => ''))
     if (!manifest) continue
     for (const [name] of [...entries(manifest.dependencies), ...entries(manifest.devDependencies)]) names.add(name)
@@ -54,8 +58,9 @@ async function movedFromDeleted(dir: string, baseCommit: string): Promise<Set<st
 
 export async function addedDependencies(dir: string, baseCommit: string): Promise<AddedDependency[]> {
   const added: AddedDependency[] = []
-  const movedNames = await movedFromDeleted(dir, baseCommit)
-  for (const path of await changedManifests(dir, baseCommit)) {
+  const { changed, deleted } = await changedManifests(dir, baseCommit)
+  const movedNames = await movedFromDeleted(dir, baseCommit, deleted)
+  for (const path of changed) {
     let after: Manifest | null
     try {
       after = parseManifest(await readFile(join(dir, path), 'utf8'))

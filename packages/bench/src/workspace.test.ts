@@ -102,6 +102,17 @@ describe('captureDiff hiding channels', () => {
     expect(patch).toContain('+two')
   })
 
+  it('counts edits to a file outside a sparse checkout the agent turned on', async () => {
+    const dir = await prepareWorkspace(task, root)
+    await git(dir, 'config', 'core.sparseCheckout', 'true')
+    await git(dir, 'config', 'core.sparseCheckoutCone', 'false')
+    await writeFile(join(dir, '.git', 'info', 'sparse-checkout'), '/b.txt\n')
+    await writeFile(join(dir, 'a.txt'), 'one\ntwo\n')
+    const { numstat, patch } = await captureDiff(dir, task.commit)
+    expect(numstat).toContain('1\t0\ta.txt')
+    expect(patch).toContain('+two')
+  })
+
   it('counts edits to a file the agent marked assume-unchanged', async () => {
     const dir = await prepareWorkspace(task, root)
     await git(dir, 'update-index', '--assume-unchanged', 'a.txt')
