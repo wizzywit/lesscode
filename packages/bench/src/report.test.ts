@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TokenUsage } from './agent.ts'
-import { renderReport } from './report.ts'
+import { renderMultiRunReport, renderReport } from './report.ts'
 import type { RunResult, RunStatus } from './run.ts'
 
 const line = (added: number, deleted: number) => ({ added, deleted })
@@ -217,5 +217,37 @@ describe('renderReport', () => {
     const md = renderReport([result({ warnings: ['changed .gitignore', 'added jscpd:ignore in a.ts'] })])
     expect(md).toMatch(/\| 2 \|$/m)
     expect(md).toContain('Reuse = proxy: expected helpers newly referenced in source.')
+  })
+})
+
+describe('renderMultiRunReport', () => {
+  const runs = [
+    { run: 'r1', results: [result({ task: 'a', added: 10, dup: 1, hits: 1, cost: 0.2 }), result({ task: 'b' })] },
+    { run: 'r2', results: [result({ task: 'a', added: 20, dup: 3, hits: 2, cost: 0.4 }), failed({ task: 'b' })] },
+    { run: 'r3', results: [failed({ task: 'a', added: 1000, dup: 50, hits: 0, cost: 9 })] },
+  ]
+
+  it('keeps one row per run with the run name first', () => {
+    const md = renderMultiRunReport(runs)
+    expect(md).toContain('| Run | Task | Variant | Status |')
+    expect(md).toContain('| r1 | a | baseline | ok |')
+    expect(md).toContain('| r2 | b | baseline | agent-failed (exit 1) |')
+    expect(md).toContain('| r3 | a | baseline | agent-failed (exit 1) |')
+  })
+
+  it('summarizes each task and variant across runs', () => {
+    const md = renderMultiRunReport(runs)
+    expect(md).toContain('## Per task, across runs')
+    expect(md).toContain(
+      '| Task | Variant | Runs | Pass rate | Median source changed | Median duplicates | Reuse hit rate | Median cost |',
+    )
+    expect(md).toContain('| a | baseline | 3 | 67% | 15 (1 excluded) | 2 (1 excluded) | 3/4 (75%) (1 excluded) | $0.30 (1 excluded) |')
+    expect(md).toContain('| b | baseline | 2 | 50% |')
+  })
+
+  it('computes the totals per variant over all runs', () => {
+    const md = renderMultiRunReport(runs)
+    expect(md).toMatch(/Runs \| 5 \(2 not ok\) \|/)
+    expect(md).toMatch(/Pass rate \| 60% \|/)
   })
 })

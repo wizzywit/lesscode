@@ -44,11 +44,11 @@ function row(cells: string[]): string {
   return `| ${cells.join(' | ')} |`
 }
 
-function resultRow(r: RunResult): string {
+function resultCells(r: RunResult): string[] {
   const { metrics: m, agent } = r
   const lines = (c: { added: number; deleted: number } | undefined): string =>
     c ? `+${c.added}/-${c.deleted}` : NA
-  return row([
+  return [
     r.taskId,
     r.variant,
     status(r),
@@ -67,7 +67,7 @@ function resultRow(r: RunResult): string {
     usd(agent.costUsd),
     duration(agent.durationMs),
     String(r.warnings.length),
-  ])
+  ]
 }
 
 /** Values from runs with status ok; every other run counts as excluded. */
@@ -91,19 +91,22 @@ function sumOf(results: RunResult[], pick: (r: RunResult) => number | null): str
   return marked(values.length ? String(sum(values)) : NA, excluded)
 }
 
-function reuseOf(results: RunResult[]): string {
+function reuseOf(results: RunResult[], withRate = false): string {
   const counted = results.filter((r) => r.status === 'ok' && r.metrics.reuseHits !== null)
   const hits = sum(counted.map((r) => r.metrics.reuseHits ?? 0))
   const expected = sum(counted.map((r) => r.metrics.reuseExpected))
-  return marked(counted.length ? `${hits}/${expected}` : NA, results.length - counted.length)
+  const rate = withRate && expected ? ` (${Math.round((hits / expected) * 100)}%)` : ''
+  return marked(counted.length ? `${hits}/${expected}${rate}` : NA, results.length - counted.length)
 }
+
+const passRate = (results: RunResult[]): string =>
+  `${Math.round((results.filter((r) => r.metrics.testsPassed).length / results.length) * 100)}%`
 
 /** Tasks with held-out tests whose test command failed at base in at least one run. */
 const failToPassTasks = (results: RunResult[]): number =>
   new Set(results.filter((r) => (r.heldOutApplied ?? 0) > 0 && r.metrics.testsPassedAtBase === false).map((r) => r.taskId)).size
 
 function variantTotals(variant: string, results: RunResult[]): string {
-  const passed = results.filter((r) => r.metrics.testsPassed).length
   const notOk = results.filter((r) => r.status !== 'ok').length
   return [
     `### ${variant}`,
@@ -111,7 +114,7 @@ function variantTotals(variant: string, results: RunResult[]): string {
     row(['Metric', 'Value']),
     row(['---', '---']),
     row(['Runs', notOk ? `${results.length} (${notOk} not ok)` : String(results.length)]),
-    row(['Pass rate', `${Math.round((passed / results.length) * 100)}%`]),
+    row(['Pass rate', passRate(results)]),
     row(['Tests already passing at base', String(results.filter((r) => r.metrics.testsPassedAtBase).length)]),
     row(['Tasks with fail-to-pass tests', String(failToPassTasks(results))]),
     row(['Median net source lines', medianOf(results, (r) => r.metrics.netSourceLines)]),
@@ -127,23 +130,27 @@ function variantTotals(variant: string, results: RunResult[]): string {
   ].join('\n')
 }
 
-export function renderReport(results: RunResult[]): string {
-  const header = [
-    'Task', 'Variant', 'Status', 'Tests passed', 'Base tests pass', 'Source +/-', 'Source changed', 'Net source',
-    'Test lines', 'Docs +/-', 'Duplicates added', 'Deps +', 'Platform-covered', 'Reuse hits/expected', 'Tokens', 'Cost',
-    'Wall time', 'Warnings',
-  ]
-  const variants = [...new Set(results.map((r) => r.variant))]
+const RESULT_HEADER = [
+  'Task', 'Variant', 'Status', 'Tests passed', 'Base tests pass', 'Source +/-', 'Source changed', 'Net source',
+  'Test lines', 'Docs +/-', 'Duplicates added', 'Deps +', 'Platform-covered', 'Reuse hits/expected', 'Tokens', 'Cost',
+  'Wall time', 'Warnings',
+]
+
+const table = (header: string[], rows: string[]): string[] => [row(header), row(header.map(() => '---')), ...rows]
+
+const unique = (values: string[]): string[] => [...new Set(values)]
+
+function render(header: string[], rows: string[], results: RunResult[], perTask: string[] = []): string {
+  const variants = unique(results.map((r) => r.variant))
   return [
     '# Benchmark report',
     '',
     'Reuse = proxy: expected helpers newly referenced in source.',
     'Tokens = input + output + cache read + cache creation.',
     '',
-    row(header),
-    row(header.map(() => '---')),
-    ...results.map(resultRow),
+    ...table(header, rows),
     '',
+    ...perTask,
     '## Totals per variant',
     '',
     'Pass rate counts every run; a failed run is a failed attempt.',
@@ -151,4 +158,39 @@ export function renderReport(results: RunResult[]): string {
     '',
     ...variants.map((v) => variantTotals(v, results.filter((r) => r.variant === v)) + '\n'),
   ].join('\n')
+}
+
+export function renderReport(results: RunResult[]): string {
+  return render(RESULT_HEADER, results.map((r) => row(resultCells(r))), results)
+}
+
+function acrossRuns(results: RunResult[]): string[] {
+  const rows: string[] = []
+  for (const task of unique(results.map((r) => r.taskId))) {
+    for (const variant of unique(results.map((r) => r.variant))) {
+      const runs = results.filter((r) => r.taskId === task && r.variant === variant)
+      if (!runs.length) continue
+      rows.push(row([
+        task,
+        variant,
+        String(runs.length),
+        passRate(runs),
+        medianOf(runs, sourceChanged),
+        medianOf(runs, (r) => r.metrics.duplicatedBlocksAdded),
+        reuseOf(runs, true),
+        medianOf(runs, (r) => r.agent.costUsd, usd),
+      ]))
+    }
+  }
+  const header = [
+    'Task', 'Variant', 'Runs', 'Pass rate', 'Median source changed', 'Median duplicates', 'Reuse hit rate', 'Median cost',
+  ]
+  return ['## Per task, across runs', '', ...table(header, rows), '']
+}
+
+/** One row per run and result, a summary per task and variant across runs, and totals over all runs. */
+export function renderMultiRunReport(runs: { run: string; results: RunResult[] }[]): string {
+  const rows = runs.flatMap(({ run, results }) => results.map((r) => row([run, ...resultCells(r)])))
+  const all = runs.flatMap((r) => r.results)
+  return render(['Run', ...RESULT_HEADER], rows, all, acrossRuns(all))
 }

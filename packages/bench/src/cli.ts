@@ -1,14 +1,14 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { killAll } from './exec.ts'
-import { renderReport } from './report.ts'
+import { renderMultiRunReport, renderReport } from './report.ts'
 import { parseBenchConfig } from './config.ts'
 import { type RunResult, runBench } from './run.ts'
 
 const USAGE = `Usage:
   bench run [--task <id>] [--variant <name>] [--config <path>]
-  bench report <runDir>`
+  bench report <runDir> [<runDir>...] [--out <file>]`
 
 async function readResults(runDir: string): Promise<RunResult[]> {
   const files = (await readdir(runDir)).filter((f) => f.endsWith('.json')).sort()
@@ -23,9 +23,10 @@ async function main(argv: string[]): Promise<number> {
       task: { type: 'string' },
       variant: { type: 'string' },
       config: { type: 'string', default: 'bench.config.json' },
+      out: { type: 'string' },
     },
   })
-  const [command, runDir] = positionals
+  const [command, ...runDirs] = positionals
 
   if (command === 'run') {
     let raw: unknown
@@ -38,9 +39,15 @@ async function main(argv: string[]): Promise<number> {
     console.log(await runBench(config, { task: values.task, variant: values.variant }))
     return 0
   }
-  if (command === 'report' && runDir) {
-    const report = renderReport(await readResults(runDir))
-    await writeFile(join(runDir, 'report.md'), report)
+  if (command === 'report' && runDirs.length) {
+    const report =
+      runDirs.length === 1
+        ? renderReport(await readResults(runDirs[0]))
+        : renderMultiRunReport(
+            await Promise.all(runDirs.map(async (dir) => ({ run: basename(resolve(dir)), results: await readResults(dir) }))),
+          )
+    const out = values.out ?? (runDirs.length === 1 ? join(runDirs[0], 'report.md') : undefined)
+    if (out) await writeFile(out, report)
     console.log(report)
     return 0
   }
