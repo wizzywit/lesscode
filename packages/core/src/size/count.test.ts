@@ -8,6 +8,11 @@ describe('classifyPath', () => {
     expect(classifyPath('pnpm-lock.yaml')).toBe('excluded')
     expect(classifyPath('src/__snapshots__/a.test.ts.snap')).toBe('excluded')
   })
+  it('lets excluded win over test when both match', () => {
+    expect(classifyPath('src/__tests__/__snapshots__/a.snap')).toBe('excluded')
+    expect(classifyPath('tests/generated/x.ts')).toBe('excluded')
+    expect(classifyPath('src/__tests__/foo.gen.ts')).toBe('excluded')
+  })
 })
 
 describe('countNumstat', () => {
@@ -27,5 +32,14 @@ describe('countNumstat', () => {
   })
   it('flags pure deletion of source', () => {
     expect(countNumstat('0\t50\tsrc/dead.ts\n').pureDeletion).toBe(true)
+  })
+  it('does not flag pure deletion when source also adds lines', () => {
+    expect(countNumstat('1\t50\tsrc/x.ts\n').pureDeletion).toBe(false)
+  })
+  it('does not flag pure deletion of only test or excluded files', () => {
+    expect(countNumstat('0\t20\tsrc/a.test.ts\n0\t30\tpnpm-lock.yaml\n').pureDeletion).toBe(false)
+  })
+  it('does not flag pure deletion on empty input', () => {
+    expect(countNumstat('').pureDeletion).toBe(false)
   })
 })
