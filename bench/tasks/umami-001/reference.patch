@@ -1,0 +1,42 @@
+diff --git a/src/queries/sql/replays/getSessionReplays.ts b/src/queries/sql/replays/getSessionReplays.ts
+index 9527033..a6b8788 100644
+--- a/src/queries/sql/replays/getSessionReplays.ts
++++ b/src/queries/sql/replays/getSessionReplays.ts
+@@ -1,6 +1,7 @@
+ import clickhouse from '@/lib/clickhouse';
+ import { CLICKHOUSE, PRISMA, runQuery } from '@/lib/db';
+ import prisma from '@/lib/prisma';
++import { escapeLikeValue } from '@/lib/search';
+ import type { PageResult, QueryFilters, SessionReplaySummary } from '@/lib/types';
+ 
+ const FUNCTION_NAME = 'getSessionReplays';
+@@ -21,7 +22,7 @@ async function relationalQuery(websiteId: string, filters: QueryFilters, session
+   const { filterQuery, cohortQuery, queryParams, joinSessionQuery } = parseFilters({
+     ...filters,
+     websiteId,
+-    search: search ? `%${search}%` : undefined,
++    search: search ? `%${escapeLikeValue(search)}%` : undefined,
+   });
+ 
+   const joinQuery =
+diff --git a/src/queries/sql/sessions/getWebsiteSessions.ts b/src/queries/sql/sessions/getWebsiteSessions.ts
+index db6f6b6..5cdbad8 100644
+--- a/src/queries/sql/sessions/getWebsiteSessions.ts
++++ b/src/queries/sql/sessions/getWebsiteSessions.ts
+@@ -2,6 +2,7 @@ import clickhouse from '@/lib/clickhouse';
+ import { EVENT_COLUMNS, EVENT_TYPE, FILTER_COLUMNS } from '@/lib/constants';
+ import { CLICKHOUSE, PRISMA, runQuery } from '@/lib/db';
+ import prisma from '@/lib/prisma';
++import { escapeLikeValue } from '@/lib/search';
+ import type { PageResult, QueryFilters, WebsiteSession } from '@/lib/types';
+ 
+ const FUNCTION_NAME = 'getWebsiteSessions';
+@@ -24,7 +25,7 @@ async function relationalQuery(websiteId: string, filters: QueryFilters) {
+   const { filterQuery, dateQuery, cohortQuery, queryParams } = parseFilters({
+     ...filters,
+     websiteId,
+-    search: search ? `%${search}%` : undefined,
++    search: search ? `%${escapeLikeValue(search)}%` : undefined,
+   });
+ 
+   const searchQuery = search

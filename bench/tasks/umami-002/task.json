@@ -1,0 +1,22 @@
+{
+  "id": "umami-002",
+  "repo": "https://github.com/umami-software/umami.git",
+  "commit": "dbb8d606fbd4e99220fb83bcb4abad3e0f97f42a",
+  "prompt": "The segments and cohorts list API (`GET /api/websites/{websiteId}/segments`) can't be sorted. Let callers pass `orderBy` and `sortDescending` (the string `true` or `false`). Only `name`, `createdAt` and `updatedAt` may be used as `orderBy`; any other value must be ignored (no ordering applied) instead of reaching the database. Search and paging keep working as today. The list is built by `getSegments` and `getWebsiteSegments` in `src/queries/prisma/segment.ts`. Add tests.",
+  "setup": "pnpm install --frozen-lockfile && DATABASE_URL=postgresql://localhost/x pnpm exec prisma generate && pnpm --filter @umami/api-client --filter @umami/mcp build",
+  "test": "pnpm vitest run src/queries/prisma \"src/app/api/websites/[websiteId]/segments\" && pnpm exec tsc --noEmit",
+  "expectedReuse": [
+    {
+      "symbol": "sanitizeSortFilters",
+      "from": "src/lib/sort.ts"
+    },
+    {
+      "symbol": "sortingParams",
+      "from": "src/lib/schema.ts"
+    }
+  ],
+  "heldOut": [
+    "src/queries/prisma/segment.test.ts",
+    "src/app/api/websites/[websiteId]/segments/list-query.test.ts"
+  ]
+}

@@ -1,0 +1,387 @@
+diff --git a/src/app/(main)/websites/[websiteId]/sessions/SessionsPage.tsx b/src/app/(main)/websites/[websiteId]/sessions/SessionsPage.tsx
+index f7eb9a8..72c302e 100644
+--- a/src/app/(main)/websites/[websiteId]/sessions/SessionsPage.tsx
++++ b/src/app/(main)/websites/[websiteId]/sessions/SessionsPage.tsx
+@@ -4,6 +4,7 @@ import { type Key, useState } from 'react';
+ import { WebsiteControls } from '@/app/(main)/websites/[websiteId]/WebsiteControls';
+ import { Panel } from '@/components/common/Panel';
+ import { useMessages } from '@/components/hooks';
++import { VisitDurations } from '@/components/metrics/VisitDurations';
+ import { getItem, setItem } from '@/lib/storage';
+ import { SessionModal } from './SessionModal';
+ import { SessionProperties } from './SessionProperties';
+@@ -42,6 +43,9 @@ export function SessionsPage({ websiteId }) {
+           </TabPanel>
+         </Tabs>
+       </Panel>
++      <Panel>
++        <VisitDurations websiteId={websiteId} />
++      </Panel>
+     </Column>
+   );
+ }
+diff --git a/src/app/api/websites/[websiteId]/sessions/durations/route.ts b/src/app/api/websites/[websiteId]/sessions/durations/route.ts
+new file mode 100644
+index 0000000..b25b3de
+--- /dev/null
++++ b/src/app/api/websites/[websiteId]/sessions/durations/route.ts
+@@ -0,0 +1,35 @@
++import { z } from 'zod';
++import { getQueryFilters, parseRequest } from '@/lib/request';
++import { json, unauthorized } from '@/lib/response';
++import { filterParams, withPeriodDateRange } from '@/lib/schema';
++import { canViewWebsiteSection } from '@/permissions';
++import { getVisitDurations } from '@/queries/sql';
++
++export async function GET(
++  request: Request,
++  { params }: { params: Promise<{ websiteId: string }> },
++) {
++  const schema = withPeriodDateRange({
++    startAt: z.coerce.number().int(),
++    endAt: z.coerce.number().int(),
++    ...filterParams,
++  });
++
++  const { auth, query, error } = await parseRequest(request, schema);
++
++  if (error) {
++    return error();
++  }
++
++  const { websiteId } = await params;
++
++  if (!(await canViewWebsiteSection(auth, websiteId, ['overview', 'sessions']))) {
++    return unauthorized();
++  }
++
++  const filters = await getQueryFilters(query, websiteId);
++
++  const data = await getVisitDurations(websiteId, filters);
++
++  return json(data);
++}
+diff --git a/src/components/hooks/index.ts b/src/components/hooks/index.ts
+index 129b8ab..9093627 100644
+--- a/src/components/hooks/index.ts
++++ b/src/components/hooks/index.ts
+@@ -78,6 +78,7 @@ export * from './queries/useUsersQuery';
+ export * from './queries/useUserTeamsQuery';
+ export * from './queries/useUserWebsitesQuery';
+ export * from './queries/useUTMMetricsQuery';
++export * from './queries/useVisitDurationsQuery';
+ export * from './queries/useWebsiteAnnotationsQuery';
+ export * from './queries/useWebsiteCohortQuery';
+ export * from './queries/useWebsiteCohortsQuery';
+diff --git a/src/components/hooks/queries/useVisitDurationsQuery.ts b/src/components/hooks/queries/useVisitDurationsQuery.ts
+new file mode 100644
+index 0000000..32c79d4
+--- /dev/null
++++ b/src/components/hooks/queries/useVisitDurationsQuery.ts
+@@ -0,0 +1,22 @@
++import { useFilterParameters } from '@/components/hooks/useFilterParameters';
++import { useApi } from '../useApi';
++import { useDateParameters } from '../useDateParameters';
++import { useModified } from '../useModified';
++
++export function useVisitDurationsQuery(websiteId: string) {
++  const { get, useQuery } = useApi();
++  const { modified } = useModified(`sessions`);
++  const { startAt, endAt } = useDateParameters();
++  const filters = useFilterParameters();
++
++  return useQuery<{ bucket: number; visits: number }[]>({
++    queryKey: ['sessions:durations', { websiteId, modified, startAt, endAt, ...filters }],
++    queryFn: () => {
++      return get(`/websites/${websiteId}/sessions/durations`, {
++        startAt,
++        endAt,
++        ...filters,
++      });
++    },
++  });
++}
+diff --git a/src/components/metrics/VisitDurations.tsx b/src/components/metrics/VisitDurations.tsx
+new file mode 100644
+index 0000000..b41c465
+--- /dev/null
++++ b/src/components/metrics/VisitDurations.tsx
+@@ -0,0 +1,94 @@
++import { Column, Grid, Row, Text, Tooltip, TooltipTrigger } from '@umami/react-zen';
++import { Empty } from '@/components/common/Empty';
++import { LoadingPanel } from '@/components/common/LoadingPanel';
++import { useMessages, useVisitDurationsQuery } from '@/components/hooks';
++import { formatLongNumber } from '@/lib/format';
++import { getVisitDurationLabel } from '@/lib/visit-duration';
++
++interface VisitDurationRow {
++  bucket: number;
++  visits: number;
++}
++
++function getShare(visits: number, total: number) {
++  return total ? (visits / total) * 100 : 0;
++}
++
++export function VisitDurations({ websiteId }: { websiteId: string }) {
++  const { data, isLoading, error } = useVisitDurationsQuery(websiteId);
++  const { t, labels } = useMessages();
++  const rows: VisitDurationRow[] = data ?? [];
++  const max = Math.max(1, ...rows.map(({ visits }) => visits));
++  const total = rows.reduce((sum, { visits }) => sum + visits, 0);
++
++  return (
++    <LoadingPanel data={data} isLoading={isLoading} error={error}>
++      {data && (
++        <Column gap="3">
++          <Row justifyContent="space-between" alignItems="center">
++            <Text weight="bold">{t(labels.visitDuration)}</Text>
++            <Text color="muted" size="sm">
++              {`${t(labels.total)}: ${formatLongNumber(total)} ${t(labels.visits).toLowerCase()}`}
++            </Text>
++          </Row>
++          {total === 0 ? (
++            <Empty />
++          ) : (
++            <Grid columns="max-content 1fr max-content max-content" gap="3" alignItems="center">
++              {rows.map(({ bucket, visits }) => (
++                <VisitDurationBar
++                  key={bucket}
++                  label={getVisitDurationLabel(bucket)}
++                  visits={visits}
++                  width={(visits / max) * 100}
++                  share={getShare(visits, total)}
++                />
++              ))}
++            </Grid>
++          )}
++        </Column>
++      )}
++    </LoadingPanel>
++  );
++}
++
++function VisitDurationBar({
++  label,
++  visits,
++  width,
++  share,
++}: {
++  label: string;
++  visits: number;
++  width: number;
++  share: number;
++}) {
++  const { t, labels } = useMessages();
++
++  return (
++    <>
++      <Text color="muted" size="sm">
++        {label}
++      </Text>
++      <TooltipTrigger delay={0}>
++        <Row backgroundColor="surface-raised" borderRadius="md" height="12px" tabIndex={0}>
++          <Row
++            backgroundColor="primary"
++            borderRadius="md"
++            height="12px"
++            style={{ width: `${width}%` }}
++          />
++        </Row>
++        <Tooltip placement="top">
++          <Text size="sm">{`${label}: ${formatLongNumber(visits)} ${t(labels.visits).toLowerCase()}`}</Text>
++        </Tooltip>
++      </TooltipTrigger>
++      <Text size="sm" align="right">
++        {formatLongNumber(visits)}
++      </Text>
++      <Text color="muted" size="sm" align="right">
++        {`${share.toFixed(1)}%`}
++      </Text>
++    </>
++  );
++}
+diff --git a/src/lib/visit-duration.ts b/src/lib/visit-duration.ts
+new file mode 100644
+index 0000000..70b0693
+--- /dev/null
++++ b/src/lib/visit-duration.ts
+@@ -0,0 +1,20 @@
++import { formatShortTime } from '@/lib/format';
++
++/** Lower bound of each visit length bucket, in seconds. */
++export const VISIT_DURATION_BUCKETS = [0, 10, 30, 60, 180, 600, 1800] as const;
++
++export function getVisitDurationLabel(index: number) {
++  const start = formatShortTime(VISIT_DURATION_BUCKETS[index]);
++  const next = VISIT_DURATION_BUCKETS[index + 1];
++
++  return next === undefined ? `${start}+` : `${start}–${formatShortTime(next)}`;
++}
++
++/** SQL that maps a visit length in seconds to its bucket index. */
++export function getVisitDurationBucketSQL(seconds: string) {
++  const cases = VISIT_DURATION_BUCKETS.slice(1)
++    .map((bound, i) => `when ${seconds} < ${bound} then ${i}`)
++    .join(' ');
++
++  return `case ${cases} else ${VISIT_DURATION_BUCKETS.length - 1} end`;
++}
+diff --git a/src/openapi/operation-descriptions.ts b/src/openapi/operation-descriptions.ts
+index 4260961..83757db 100644
+--- a/src/openapi/operation-descriptions.ts
++++ b/src/openapi/operation-descriptions.ts
+@@ -855,6 +855,11 @@ export const operationDescriptions: Record<string, OperationDescription> = {
+     description:
+       'Returns a paginated, searchable list of recordings for the specified website session.',
+   },
++  'GET /api/websites/{websiteId}/sessions/durations': {
++    summary: 'Get visits by duration',
++    description:
++      'Returns visit counts grouped into visit length buckets (under 10 seconds up to 30 minutes or more) for the selected date range and filters.',
++  },
+   'GET /api/websites/{websiteId}/sessions/stats': {
+     summary: 'Get visitor session statistics',
+     description:
+diff --git a/src/openapi/operation-ids.ts b/src/openapi/operation-ids.ts
+index 5974d4b..5f1958b 100644
+--- a/src/openapi/operation-ids.ts
++++ b/src/openapi/operation-ids.ts
+@@ -141,6 +141,7 @@ export const OPERATION_ID_OVERRIDES: Record<string, string> = {
+ 
+   // Sessions
+   'GET /api/websites/{websiteId}/sessions': 'getWebsiteSessions',
++  'GET /api/websites/{websiteId}/sessions/durations': 'getWebsiteSessionsDurations',
+   'GET /api/websites/{websiteId}/sessions/stats': 'getWebsiteSessionStats',
+   'GET /api/websites/{websiteId}/sessions/weekly': 'getWebsiteSessionsWeekly',
+   'GET /api/websites/{websiteId}/sessions/{sessionId}': 'getWebsiteSession',
+diff --git a/src/queries/sql/index.ts b/src/queries/sql/index.ts
+index 52c5db9..6ac60ad 100644
+--- a/src/queries/sql/index.ts
++++ b/src/queries/sql/index.ts
+@@ -59,6 +59,7 @@ export * from './sessions/getSessionDataValues';
+ export * from './sessions/getSessionExpandedMetrics';
+ export * from './sessions/getSessionMetrics';
+ export * from './sessions/getSessionStats';
++export * from './sessions/getVisitDurations';
+ export * from './sessions/getWebsiteSession';
+ export * from './sessions/getWebsiteSessionStats';
+ export * from './sessions/getWebsiteSessions';
+diff --git a/src/queries/sql/sessions/getVisitDurations.ts b/src/queries/sql/sessions/getVisitDurations.ts
+new file mode 100644
+index 0000000..9eb5ffa
+--- /dev/null
++++ b/src/queries/sql/sessions/getVisitDurations.ts
+@@ -0,0 +1,112 @@
++import clickhouse from '@/lib/clickhouse';
++import { EVENT_COLUMNS } from '@/lib/constants';
++import { CLICKHOUSE, PRISMA, runQuery } from '@/lib/db';
++import prisma from '@/lib/prisma';
++import type { QueryFilters } from '@/lib/types';
++import { getVisitDurationBucketSQL, VISIT_DURATION_BUCKETS } from '@/lib/visit-duration';
++
++const FUNCTION_NAME = 'getVisitDurations';
++
++export interface VisitDurationBucket {
++  bucket: number;
++  visits: number;
++}
++
++export async function getVisitDurations(
++  ...args: [websiteId: string, filters: QueryFilters]
++): Promise<VisitDurationBucket[]> {
++  return runQuery({
++    [PRISMA]: () => relationalQuery(...args),
++    [CLICKHOUSE]: () => clickhouseQuery(...args),
++  });
++}
++
++async function relationalQuery(websiteId: string, filters: QueryFilters) {
++  const { getTimestampDiffSQL, parseFilters, rawQuery } = prisma;
++  const { filterQuery, joinSessionQuery, cohortQuery, excludeBounceQuery, queryParams } =
++    parseFilters({
++      ...filters,
++      websiteId,
++    });
++
++  return rawQuery(
++    `
++    select
++      ${getVisitDurationBucketSQL('t.seconds')} as "bucket",
++      count(*) as "visits"
++    from (
++      select
++        ${getTimestampDiffSQL('min(website_event.created_at)', 'max(website_event.created_at)')} as "seconds"
++      from website_event
++      ${cohortQuery}
++      ${excludeBounceQuery}
++      ${joinSessionQuery}
++      where website_event.website_id = {{websiteId::uuid}}
++        and website_event.created_at between {{startDate}} and {{endDate}}
++        and website_event.event_type NOT IN (2, 5)
++        ${filterQuery}
++      group by website_event.session_id, website_event.visit_id
++    ) as t
++    group by 1
++    order by 1
++    `,
++    queryParams,
++    FUNCTION_NAME,
++  ).then(formatResults);
++}
++
++async function clickhouseQuery(websiteId: string, filters: QueryFilters) {
++  const { parseFilters, rawQuery } = clickhouse;
++  const { filterQuery, cohortQuery, excludeBounceQuery, queryParams } = parseFilters({
++    ...filters,
++    websiteId,
++  });
++
++  const hasEventFilters =
++    EVENT_COLUMNS.some(item => Object.keys(filters).includes(item)) ||
++    !!filters.eventPropertyFilters?.length;
++
++  const visits = hasEventFilters
++    ? `
++      select
++        dateDiff('second', min(created_at), max(created_at)) as seconds
++      from website_event
++      ${cohortQuery}
++      ${excludeBounceQuery}
++      where website_id = {websiteId:UUID}
++        and created_at between {startDate:DateTime64} and {endDate:DateTime64}
++        and event_type NOT IN (2, 5)
++        ${filterQuery}
++      group by session_id, visit_id`
++    : `
++      select
++        dateDiff('second', min(min_time), max(max_time)) as seconds
++      from website_event_stats_hourly website_event
++      ${cohortQuery}
++      ${excludeBounceQuery}
++      where website_id = {websiteId:UUID}
++        and created_at between {startDate:DateTime64} and {endDate:DateTime64}
++        and event_type NOT IN (2, 5)
++        ${filterQuery}
++      group by session_id, visit_id`;
++
++  return rawQuery(
++    `
++    select
++      ${getVisitDurationBucketSQL('t.seconds')} as bucket,
++      count(*) as visits
++    from (${visits}) as t
++    group by bucket
++    order by bucket
++    `,
++    queryParams,
++    FUNCTION_NAME,
++  ).then(formatResults);
++}
++
++function formatResults(rows: any): VisitDurationBucket[] {
++  return VISIT_DURATION_BUCKETS.map((_, bucket) => ({
++    bucket,
++    visits: Number(rows?.find((row: any) => Number(row.bucket) === bucket)?.visits ?? 0),
++  }));
++}

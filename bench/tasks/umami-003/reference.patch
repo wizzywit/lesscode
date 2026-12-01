@@ -1,0 +1,90 @@
+diff --git a/src/app/api/websites/[websiteId]/export/route.ts b/src/app/api/websites/[websiteId]/export/route.ts
+index 511025b..1fb45f0 100644
+--- a/src/app/api/websites/[websiteId]/export/route.ts
++++ b/src/app/api/websites/[websiteId]/export/route.ts
+@@ -1,5 +1,6 @@
+ import JSZip from 'jszip';
+ import Papa from 'papaparse';
++import { protectCsvCells } from '@/lib/csv';
+ import { getQueryFilters, parseRequest } from '@/lib/request';
+ import { json, unauthorized } from '@/lib/response';
+ import { pagingParams, withDateRange } from '@/lib/schema';
+@@ -40,28 +41,8 @@ export async function GET(
+ 
+   const zip = new JSZip();
+ 
+-  // Prefix cells whose first character is a formula trigger with a single quote
+-  // to prevent CSV formula injection when opened in spreadsheet applications.
+-  const FORMULA_TRIGGERS = new Set(['=', '+', '-', '@', '\t', '\r']);
+-
+-  const sanitizeCsvValue = (value: unknown): unknown => {
+-    if (typeof value === 'string' && value.length > 0 && FORMULA_TRIGGERS.has(value[0])) {
+-      return `'${value}`;
+-    }
+-    return value;
+-  };
+-
+-  const sanitizeRow = (row: Record<string, unknown>): Record<string, unknown> => {
+-    const sanitized: Record<string, unknown> = {};
+-    for (const [key, value] of Object.entries(row)) {
+-      sanitized[key] = sanitizeCsvValue(value);
+-    }
+-    return sanitized;
+-  };
+-
+   const parse = (data: any) => {
+-    const sanitized = Array.isArray(data) ? data.map(sanitizeRow) : data;
+-    return Papa.unparse(sanitized, {
++    return Papa.unparse(Array.isArray(data) ? protectCsvCells(data) : data, {
+       header: true,
+       skipEmptyLines: true,
+     });
+diff --git a/src/components/input/DownloadButton.tsx b/src/components/input/DownloadButton.tsx
+index cf961fa..739b36c 100644
+--- a/src/components/input/DownloadButton.tsx
++++ b/src/components/input/DownloadButton.tsx
+@@ -2,6 +2,7 @@ import { Button, Icon, Text, Tooltip, TooltipTrigger } from '@umami/react-zen';
+ import Papa from 'papaparse';
+ import { useMessages } from '@/components/hooks';
+ import { Download } from '@/components/icons';
++import { protectCsvCells } from '@/lib/csv';
+ 
+ export function DownloadButton({
+   filename = 'data',
+@@ -14,7 +15,10 @@ export function DownloadButton({
+   const { t, labels } = useMessages();
+ 
+   const handleClick = async () => {
+-    downloadCsv(`${filename}.csv`, Papa.unparse(data));
++    downloadCsv(
++      `${filename}.csv`,
++      Papa.unparse(Array.isArray(data) ? protectCsvCells(data) : data),
++    );
+   };
+ 
+   return (
+diff --git a/src/lib/csv.ts b/src/lib/csv.ts
+new file mode 100644
+index 0000000..1815968
+--- /dev/null
++++ b/src/lib/csv.ts
+@@ -0,0 +1,19 @@
++// Cells starting with one of these run as formulas when the file is opened in a spreadsheet.
++const FORMULA_TRIGGERS = new Set(['=', '+', '-', '@', '\t', '\r']);
++
++function protectCsvCell(value: unknown): unknown {
++  if (typeof value === 'string' && value.length > 0 && FORMULA_TRIGGERS.has(value[0])) {
++    return `'${value}`;
++  }
++  return value;
++}
++
++/** Prefixes formula-like text cells with a single quote to prevent CSV formula injection. */
++export function protectCsvCells<T extends Record<string, unknown>>(rows: T[]): T[] {
++  return rows.map(
++    row =>
++      Object.fromEntries(
++        Object.entries(row).map(([key, value]) => [key, protectCsvCell(value)]),
++      ) as T,
++  );
++}
