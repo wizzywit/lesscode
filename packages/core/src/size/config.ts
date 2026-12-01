@@ -18,5 +18,14 @@ export const DEFAULT_SIZE_CONFIG: SizeConfig = {
     '**/*.snap',
   ],
   docs: ['**/*.md', '**/*.mdx'],
-  tests: ['**/*.test.ts?(x)', '**/*.spec.ts?(x)', '**/__tests__/**', 'tests/**'],
+  tests: [
+    '**/*.test.ts?(x)',
+    '**/*.spec.ts?(x)',
+    '**/*.{test,spec}.{ts,tsx,js,jsx,mjs,cjs,mts,cts}',
+    '**/__tests__/**',
+    '**/__mocks__/**',
+    'tests/**',
+    '**/tests/**',
+    '**/test/**',
+  ],
 }

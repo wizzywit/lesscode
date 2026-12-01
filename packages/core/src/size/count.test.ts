@@ -15,6 +15,25 @@ describe('classifyPath', () => {
   })
 })
 
+describe('classifyPath tests', () => {
+  it('classifies helpers under tests, test and __mocks__ folders as test', () => {
+    expect(classifyPath('apps/server/tests/helpers.ts')).toBe('test')
+    expect(classifyPath('packages/x/tests/helpers/api.ts')).toBe('test')
+    expect(classifyPath('packages/x/test/setup.ts')).toBe('test')
+    expect(classifyPath('src/__mocks__/fs.ts')).toBe('test')
+  })
+  it('classifies test and spec files of every code extension as test', () => {
+    for (const ext of ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts']) {
+      expect(classifyPath(`src/a.test.${ext}`)).toBe('test')
+      expect(classifyPath(`src/a.spec.${ext}`)).toBe('test')
+    }
+  })
+  it('keeps source whose name only contains test', () => {
+    expect(classifyPath('src/testing.ts')).toBe('source')
+    expect(classifyPath('src/latest/a.ts')).toBe('source')
+  })
+})
+
 describe('classifyPath docs', () => {
   it('classifies markdown as docs', () => {
     expect(classifyPath('README.md')).toBe('docs')
