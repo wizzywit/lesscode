@@ -140,6 +140,8 @@ function parsePatch(patch: string): FilePatch[] {
   return files
 }
 
+const CODE_FILE = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/
+
 const DEFINITION = (name: string): RegExp =>
   new RegExp(
     `^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:function\\*?|const|let|var|class)\\s+${escapeRegExp(name)}(?![\\w$])`,
@@ -148,10 +150,10 @@ const REFERENCE = (name: string): RegExp => new RegExp(`(?<![\\w$])${escapeRegEx
 
 /**
  * A proxy for reuse: an expected helper counts when the change adds net references to it in
- * source files and does not add its own definition of that name.
+ * code files and does not add its own definition of that name.
  */
 export function reuseHits(patch: string, expected: BenchTask['expectedReuse']): number {
-  const source = parsePatch(patch).filter((f) => classifyPath(f.path) === 'source')
+  const source = parsePatch(patch).filter((f) => classifyPath(f.path) === 'source' && CODE_FILE.test(f.path))
   const net = (select: (line: string) => number): number =>
     source.reduce(
       (n, f) => n + f.added.reduce((a, l) => a + select(l), 0) - f.removed.reduce((a, l) => a + select(l), 0),

@@ -64,6 +64,16 @@ describe('reuseHits', () => {
     expect(reuseHits(file('src/x.ts', [`+${line}`]), expected)).toBe(0)
   })
 
+  it('does not count a name added to package.json', () => {
+    const reuse = [{ symbol: 'points-on-curve', from: 'src/curve.ts' }]
+    expect(reuseHits(file('package.json', ['+    "points-on-curve": "^1.0.0",']), reuse)).toBe(0)
+  })
+
+  it('counts the same name added to an import line in a .ts file', () => {
+    const reuse = [{ symbol: 'points-on-curve', from: 'src/curve.ts' }]
+    expect(reuseHits(file('src/x.ts', ["+import 'points-on-curve'"]), reuse)).toBe(1)
+  })
+
   it('does not count a usage only in a test file', () => {
     expect(reuseHits(file('src/x.test.ts', ['+expect(formatDate(d)).toBe(x)']), expected)).toBe(0)
   })
