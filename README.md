@@ -34,7 +34,7 @@ pnpm bench report <runDir> [<runDir>...] [--out <file>]
 - **Test lines, docs +/-:** lines added and deleted in test files and in Markdown, counted apart from source.
 - **Duplicates added:** jscpd clone count after the agent minus before.
 - **Deps +, platform-covered, missing from registry:** dependencies added to any `package.json`, those the e18e replacement data says the platform or a micro utility covers, and those the npm registry does not know.
-- **Reuse hits/expected:** expected helpers that gain net references in source. This is a proxy for reuse, not proof of it.
+- **Reuse hits/expected:** expected helpers that gain net references in source. This is a name-based proxy for reuse, not proof of it. If an agent moves logic into a new function and makes the old helper a thin wrapper, that refactor scores 0 reuse; the size and duplicate metrics still tell copying apart from extracting.
 - **Tokens:** input + output + cache read + cache creation, so cached tokens are included.
 - **Cost, wall time:** as reported by the agent, and the agent's run time.
 - **Warnings:** changes that can hide work from the metrics or change what the tests check, such as edits to `.gitignore`, test config or `.git/info`.
