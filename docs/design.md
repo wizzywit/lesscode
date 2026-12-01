@@ -30,7 +30,7 @@ Conclusion: the product enforces rules deterministically. It does not rely on pr
 When the agent introduces a new exported symbol (function, component, hook, class, type), the engine searches for existing equivalents in layers:
 
 1. Symbol index built with the TypeScript compiler API: names, signatures, JSDoc, import graph. Cached on disk by file hash and updated incrementally.
-2. Structural clone check, wrapping jscpd. If the benchmark shows it misses renamed clones, evaluate dupehound or a normalization pass.
+2. Structural clone check, wrapping jscpd v5 (a Rust binary shipped on npm as per-platform optional dependencies; spawned as a process, since v5 has no in-process Node API). If the benchmark shows it misses renamed clones, evaluate dupehound or a normalization pass.
 3. Local code-embedding model for semantic candidates.
 4. LLM judge on the top few candidates only. Provider is configurable; the default is a small Claude model with the user's API key. Without a key, the judge is skipped and matches only warn.
 
