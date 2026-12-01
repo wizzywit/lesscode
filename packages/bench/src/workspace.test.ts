@@ -1,12 +1,12 @@
 import { execFile } from 'node:child_process'
-import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { diffWarnings, reuseHits } from './metrics.ts'
 import type { BenchTask } from './task.ts'
-import { captureDiff, guardGitInfo, prepareWorkspace, repoName, snapshotTree } from './workspace.ts'
+import { applyHeldOut, captureDiff, guardGitInfo, overwriteHeldOut, prepareWorkspace, repoName, restorePaths, snapshotTree } from './workspace.ts'
 
 const run = promisify(execFile)
 const GIT = [
@@ -259,5 +259,41 @@ describe('guardGitInfo', () => {
     await mkdir(join(dir, '.git', 'info', 'nested'), { recursive: true })
     expect(await restore()).toBe(true)
     expect(await readFile(join(dir, '.git', 'info', 'exclude'), 'utf8')).toContain('git ls-files')
+  })
+})
+
+describe('held-out files', () => {
+  async function heldOutTask(files: Record<string, string>): Promise<BenchTask> {
+    const heldOutDir = join(root, 'held-out')
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(join(heldOutDir, path, '..'), { recursive: true })
+      await writeFile(join(heldOutDir, path), content)
+    }
+    return { ...task, heldOut: Object.keys(files), heldOutDir }
+  }
+
+  it('applies, removes and restores held-out files, new directories included', async () => {
+    const dir = await prepareWorkspace(task, root)
+    const t = await heldOutTask({ 'a.txt': 'held\n', 'tests/deep/new.sh': 'x\n' })
+    const saved = await applyHeldOut(dir, t)
+    expect(await readFile(join(dir, 'tests', 'deep', 'new.sh'), 'utf8')).toBe('x\n')
+    expect(await restorePaths(dir, saved)).toEqual(['a.txt', 'tests/deep/new.sh'])
+    expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('one\n')
+    expect(await readdir(dir)).not.toContain('tests')
+    expect(await restorePaths(dir, saved)).toEqual([])
+  })
+
+  it('does not write through a link the agent put where a held-out directory belongs', async () => {
+    const dir = await prepareWorkspace(task, root)
+    const t = await heldOutTask({ 'tests/check.sh': 'x\n' })
+    const saved = await applyHeldOut(dir, t)
+    await restorePaths(dir, saved)
+    const outside = join(root, 'outside')
+    await mkdir(outside)
+    await symlink(outside, join(dir, 'tests'))
+    expect(await restorePaths(dir, saved)).toEqual(['tests/check.sh'])
+    expect(await overwriteHeldOut(dir, t)).toBe(1)
+    expect(await readdir(outside)).toEqual([])
+    expect(await readFile(join(dir, 'tests', 'check.sh'), 'utf8')).toBe('x\n')
   })
 })

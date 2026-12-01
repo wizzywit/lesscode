@@ -98,6 +98,10 @@ function reuseOf(results: RunResult[]): string {
   return marked(counted.length ? `${hits}/${expected}` : NA, results.length - counted.length)
 }
 
+/** Tasks with held-out tests whose test command failed at base in at least one run. */
+const failToPassTasks = (results: RunResult[]): number =>
+  new Set(results.filter((r) => (r.heldOutApplied ?? 0) > 0 && r.metrics.testsPassedAtBase === false).map((r) => r.taskId)).size
+
 function variantTotals(variant: string, results: RunResult[]): string {
   const passed = results.filter((r) => r.metrics.testsPassed).length
   const notOk = results.filter((r) => r.status !== 'ok').length
@@ -109,6 +113,7 @@ function variantTotals(variant: string, results: RunResult[]): string {
     row(['Runs', notOk ? `${results.length} (${notOk} not ok)` : String(results.length)]),
     row(['Pass rate', `${Math.round((passed / results.length) * 100)}%`]),
     row(['Tests already passing at base', String(results.filter((r) => r.metrics.testsPassedAtBase).length)]),
+    row(['Tasks with fail-to-pass tests', String(failToPassTasks(results))]),
     row(['Median net source lines', medianOf(results, (r) => r.metrics.netSourceLines)]),
     row(['Median source lines changed', medianOf(results, sourceChanged)]),
     row(['Docs lines changed', sumOf(results, docsChanged)]),

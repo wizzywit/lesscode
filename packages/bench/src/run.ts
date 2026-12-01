@@ -8,7 +8,9 @@ import { addedDependencies, missingFromRegistry, platformCovered, registryName, 
 import { exec, failure, sh, succeeded } from './exec.ts'
 import { countClones, diffWarnings, reuseHits, type RunMetrics, runTests } from './metrics.ts'
 import { type BenchTask, loadTasks } from './task.ts'
-import { captureDiff, guardGitInfo, prepareWorkspace, snapshotTree } from './workspace.ts'
+import {
+  applyHeldOut, captureDiff, guardGitInfo, overwriteHeldOut, prepareWorkspace, restorePaths, type SavedPaths, snapshotTree,
+} from './workspace.ts'
 
 export type { BenchConfig, Variant } from './config.ts'
 
@@ -30,6 +32,8 @@ export interface RunResult {
   agentVersion: string | null
   agent: AgentRun
   metrics: RunMetrics
+  /** Held-out files written for the final test run; 0 when the task has none. */
+  heldOutApplied: number
   /** Changes that can hide work from the metrics or change what the tests check. */
   warnings: string[]
   /** Errors from the harness itself: workspace, setup and measurement failures. */
@@ -112,6 +116,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     agentVersion: ctx.agentVersion,
     agent: notRun,
     metrics: emptyMetrics(task),
+    heldOutApplied: 0,
     warnings: [],
     errors: [],
   }
@@ -130,9 +135,11 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   result.workspace = dir
   console.error(`workspace ${task.id}.${variant.name}: ${dir}`)
 
+  let heldOutBase: SavedPaths
   try {
     if (task.setup) await runSetup(task.setup, dir)
     if (variant.setup) await runSetup(variant.setup, dir)
+    heldOutBase = await applyHeldOut(dir, task)
   } catch (err) {
     return stop('setup-failed', err)
   }
@@ -148,6 +155,12 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   }
 
   metrics.testsPassedAtBase = await runTests(task.test, dir)
+  if (task.heldOut?.length && metrics.testsPassedAtBase) {
+    result.warnings.push('held-out tests already pass at base: task is not fail-to-pass')
+  }
+  if ((await attempt(() => restorePaths(dir, heldOutBase))) === undefined) {
+    return stop('measure-error', 'could not remove the held-out files before the agent')
+  }
   const base = await attempt(() => snapshotTree(dir))
   const clonesBefore = await attempt(() => countClones(dir))
   if (base === undefined) return stop('measure-error', 'could not record the workspace before the agent')
@@ -157,6 +170,9 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   result.agent = await runAgent(ctx.agent, task.prompt, dir, task.timeoutMinutes * 60000)
 
   if (await attempt(restoreGitInfo)) result.warnings.push('changed .git/info (restored before measuring)')
+  for (const path of (await attempt(() => restorePaths(dir, heldOutBase))) ?? []) {
+    result.warnings.push(`wrote to held-out path ${path} (not counted; replaced by the held-out file)`)
+  }
   let patch = ''
   const diff = await attempt(() => captureDiff(dir, base))
   if (diff) {
@@ -172,6 +188,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   if (clonesBefore !== undefined && clonesAfter !== undefined) {
     metrics.duplicatedBlocksAdded = clonesAfter - clonesBefore
   }
+  result.heldOutApplied = (await attempt(() => overwriteHeldOut(dir, task))) ?? 0
   metrics.testCommandPassed = await runTests(task.test, dir)
   metrics.testsPassed = !agentFailed(result.agent) && metrics.testCommandPassed
 

@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { DIFF_FLAGS, git } from './exec.ts'
@@ -86,4 +86,88 @@ export async function guardGitInfo(dir: string): Promise<() => Promise<boolean>>
     }
     return true
   }
+}
+
+/** A file's bytes, null when nothing is there, or 'other' for a directory, a link or a path through one. */
+type PathState = Buffer | null | 'other'
+
+async function readPath(dir: string, path: string): Promise<PathState> {
+  const parts = path.split('/')
+  let current = dir
+  for (const [i, part] of parts.entries()) {
+    current = join(current, part)
+    const stat = await lstat(current).catch(() => null)
+    if (!stat) return null
+    if (i === parts.length - 1) return stat.isFile() ? readFile(current) : 'other'
+    if (!stat.isDirectory()) return 'other'
+  }
+  return null
+}
+
+const sameState = (a: PathState, b: PathState): boolean =>
+  a === b || (a instanceof Buffer && b instanceof Buffer && a.equals(b))
+
+/**
+ * Writes `content` at `path`, or removes what is there when it is null. Anything in the way,
+ * such as a link or a file where a parent directory belongs, is replaced, so nothing is
+ * written outside `dir`. Directories left empty by a removal are removed too.
+ */
+async function writePath(dir: string, path: string, content: Buffer | null): Promise<void> {
+  const parts = path.split('/')
+  let current = dir
+  for (const part of parts.slice(0, -1)) {
+    current = join(current, part)
+    const stat = await lstat(current).catch(() => null)
+    if (stat?.isDirectory()) continue
+    if (stat) await rm(current, { recursive: true, force: true })
+    if (content === null) break
+    await mkdir(current)
+  }
+  const file = join(dir, path)
+  if (content !== null) {
+    await rm(file, { recursive: true, force: true })
+    await writeFile(file, content)
+    return
+  }
+  await rm(file, { recursive: true, force: true })
+  for (let parent = dirname(path); parent !== '.'; parent = dirname(parent)) {
+    try {
+      await rmdir(join(dir, parent))
+    } catch {
+      break
+    }
+  }
+}
+
+/** What each held-out path holds in the workspace before the harness writes it. */
+export type SavedPaths = Map<string, Buffer | null>
+
+/** Writes the task's held-out files into the workspace and returns what those paths held before. */
+export async function applyHeldOut(dir: string, task: BenchTask): Promise<SavedPaths> {
+  const saved: SavedPaths = new Map()
+  for (const path of task.heldOut ?? []) {
+    const state = await readPath(dir, path)
+    if (state === 'other') throw new Error(`held-out path "${path}" is not a regular file in the workspace`)
+    saved.set(path, state)
+  }
+  await overwriteHeldOut(dir, task)
+  return saved
+}
+
+/** Writes the task's held-out files over whatever is at their paths and returns how many it wrote. */
+export async function overwriteHeldOut(dir: string, task: BenchTask): Promise<number> {
+  const paths = task.heldOut ?? []
+  for (const path of paths) await writePath(dir, path, await readFile(join(task.heldOutDir!, path)))
+  return paths.length
+}
+
+/** Puts saved paths back and returns the paths whose content had changed. */
+export async function restorePaths(dir: string, saved: SavedPaths): Promise<string[]> {
+  const changed: string[] = []
+  for (const [path, content] of saved) {
+    if (sameState(await readPath(dir, path), content)) continue
+    changed.push(path)
+    await writePath(dir, path, content)
+  }
+  return changed
 }

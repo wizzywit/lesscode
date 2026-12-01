@@ -93,4 +93,40 @@ describe('loadTasks', () => {
     const dir = await withTask('one', { ...valid, id: 'one', expectedReuse: [{ symbol: 'x' }] })
     await expect(loadTasks(dir)).rejects.toThrow(/one.*expectedReuse/)
   })
+
+  it('loads heldOut paths and the folder that holds them', async () => {
+    const dir = await withTask('one', { ...valid, id: 'one', heldOut: ['test/a.test.ts', 'b.test.ts'] })
+    await mkdir(join(dir, 'one', 'held-out', 'test'), { recursive: true })
+    await writeFile(join(dir, 'one', 'held-out', 'test', 'a.test.ts'), 'a')
+    await writeFile(join(dir, 'one', 'held-out', 'b.test.ts'), 'b')
+    const [task] = await loadTasks(dir)
+    expect(task?.heldOut).toEqual(['test/a.test.ts', 'b.test.ts'])
+    expect(task?.heldOutDir).toBe(join(dir, 'one', 'held-out'))
+  })
+
+  it('leaves heldOut unset when the task has none', async () => {
+    const dir = await withTask('one', { ...valid, id: 'one' })
+    const [task] = await loadTasks(dir)
+    expect(task).not.toHaveProperty('heldOut')
+    expect(task).not.toHaveProperty('heldOutDir')
+  })
+
+  it('rejects a heldOut file missing from held-out/', async () => {
+    const dir = await withTask('one', { ...valid, id: 'one', heldOut: ['a.test.ts'] })
+    await expect(loadTasks(dir)).rejects.toThrow(/one.*heldOut.*a\.test\.ts/)
+  })
+
+  it.each([['/abs.ts'], ['../up.ts'], ['a/../../up.ts'], ['.git/config'], [''], [1], ['a\\b.ts']].map((p) => [p]))(
+    'rejects heldOut %j',
+    async (heldOut) => {
+      const dir = await withTask('one', { ...valid, id: 'one', heldOut })
+      await mkdir(join(dir, 'one', 'held-out'), { recursive: true })
+      await expect(loadTasks(dir)).rejects.toThrow(/one.*heldOut/)
+    },
+  )
+
+  it('rejects heldOut that is not an array', async () => {
+    const dir = await withTask('one', { ...valid, id: 'one', heldOut: 'a.ts' })
+    await expect(loadTasks(dir)).rejects.toThrow(/one.*heldOut/)
+  })
 })

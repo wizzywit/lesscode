@@ -1,5 +1,5 @@
-import { readdir, readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, readdir, readFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 
 export interface BenchTask {
   id: string
@@ -10,7 +10,16 @@ export interface BenchTask {
   test: string
   expectedReuse: { symbol: string; from: string; alternatives?: string[] }[]
   timeoutMinutes: number
+  /**
+   * Repo-relative paths of tests the agent never sees. They are applied for the base test run
+   * and again, over whatever the agent wrote there, for the final test run.
+   */
+  heldOut?: string[]
+  /** The task's `held-out/` folder, which holds each heldOut file at its repo-relative path. Set with heldOut. */
+  heldOutDir?: string
 }
+
+export const HELD_OUT_FOLDER = 'held-out'
 
 const DEFAULT_TIMEOUT_MINUTES = 30
 
@@ -66,7 +75,30 @@ function parseTask(folder: string, raw: unknown): BenchTask {
     timeoutMinutes: timeout,
   }
   if (obj.setup !== undefined) task.setup = requireString(folder, obj, 'setup')
+  if (obj.heldOut !== undefined) task.heldOut = parseHeldOut(folder, obj.heldOut)
   return task
+}
+
+function parseHeldOut(folder: string, raw: unknown): string[] {
+  if (!Array.isArray(raw)) fail(folder, 'heldOut', 'must be an array of repo-relative paths')
+  return raw.map((path: unknown, i) => {
+    const parts = typeof path === 'string' ? path.split('/') : []
+    if (
+      typeof path !== 'string' || path === '' || path.includes('\\') ||
+      parts.some((p) => p === '' || p === '.' || p === '..' || p === '.git')
+    ) {
+      fail(folder, 'heldOut', `entry ${i} must be a relative path without "..", "." or ".git" segments`)
+    }
+    return path
+  })
+}
+
+async function checkHeldOut(folder: string, task: BenchTask, heldOutDir: string): Promise<void> {
+  for (const path of task.heldOut ?? []) {
+    const file = join(heldOutDir, path)
+    const isFile = await lstat(file).then((s) => s.isFile(), () => false)
+    if (!isFile) fail(folder, 'heldOut', `lists "${path}", but ${HELD_OUT_FOLDER}/${path} is not a file`)
+  }
 }
 
 export async function loadTasks(dir: string): Promise<BenchTask[]> {
@@ -86,7 +118,12 @@ export async function loadTasks(dir: string): Promise<BenchTask[]> {
     } catch {
       fail(folder, 'task.json', 'is not valid JSON')
     }
-    tasks.push(parseTask(folder, raw))
+    const task = parseTask(folder, raw)
+    if (task.heldOut) {
+      task.heldOutDir = resolve(dir, folder, HELD_OUT_FOLDER)
+      await checkHeldOut(folder, task, task.heldOutDir)
+    }
+    tasks.push(task)
   }
   return tasks.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }

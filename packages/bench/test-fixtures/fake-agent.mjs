@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { appendFileSync, chmodSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 const [mode] = process.argv.slice(2)
 
 if (mode === 'json') {
@@ -50,6 +50,10 @@ if (mode === 'json') {
 } else if (mode === 'edit-docs') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
   writeFileSync('NOTES.md', '# Notes\n\nwhy\n')
+} else if (mode === 'probe-held-out') {
+  writeFileSync('agent-out.ts', `export const saw = ${existsSync('tests')}\n`)
+  mkdirSync('tests', { recursive: true })
+  writeFileSync('tests/check.sh', 'exit 1\n')
 } else if (mode === 'edit-dep') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
   writeFileSync('package.json', '{"dependencies":{"left-pad":"1","@acme/tool":"1","@x/y":"1"}}\n')

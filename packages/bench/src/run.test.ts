@@ -54,6 +54,15 @@ async function writeTask(id: string, extra: Record<string, unknown>, commit: str
   )
 }
 
+async function writeHeldOutTask(id: string, files: Record<string, string>, extra: Record<string, unknown>): Promise<void> {
+  await writeTask(id, { heldOut: Object.keys(files), ...extra }, commit, join(base, 'repo'))
+  for (const [path, content] of Object.entries(files)) {
+    const file = join(base, 'tasks', id, 'held-out', path)
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, content)
+  }
+}
+
 beforeEach(async () => {
   base = await mkdtemp(join(tmpdir(), 'bench-run-'))
   process.env.TMPDIR = join(base, 'ws')
@@ -375,5 +384,59 @@ describe('runBench', () => {
     expect(metrics.dependenciesAdded).toBe(3)
     expect(metrics.dependenciesMissingFromRegistry).toBeNull()
     expect(metrics.dependenciesMissingNames).toBeNull()
+  })
+
+  it('records no held-out files for a task without them', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.heldOutApplied).toBe(0)
+    expect(result.warnings).toEqual([])
+  })
+
+  it('runs a held-out test that fails at base and passes after the agent', async () => {
+    await writeHeldOutTask('t10', { 'check.sh': 'test -f agent-out.ts\n' }, { test: 'sh check.sh' })
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const dir = await runBench(config, { task: 't10', variant: 'a' })
+    const result = await read(dir, 't10.a.json')
+    expect(result.metrics.testsPassedAtBase).toBe(false)
+    expect(result.metrics.testCommandPassed).toBe(true)
+    expect(result.metrics.testsPassed).toBe(true)
+    expect(result.heldOutApplied).toBe(1)
+    expect(result.warnings).toEqual([])
+    expect(result.metrics.size?.source).toEqual({ added: 1, deleted: 0 })
+    expect(await readFile(join(dir, 't10.a.patch'), 'utf8')).not.toContain('check.sh')
+  })
+
+  it('hides held-out files from the agent and does not count what it writes there', async () => {
+    await writeHeldOutTask('t11', { 'tests/check.sh': 'test -f agent-out.ts\n' }, { test: 'sh tests/check.sh' })
+    config.agent = { command: [process.execPath, FAKE, 'probe-held-out'] }
+    const dir = await runBench(config, { task: 't11', variant: 'a' })
+    const result = await read(dir, 't11.a.json')
+    const patch = await readFile(join(dir, 't11.a.patch'), 'utf8')
+    expect(patch).toContain('saw = false')
+    expect(patch).not.toContain('check.sh')
+    expect(result.metrics.size?.source).toEqual({ added: 1, deleted: 0 })
+    expect(result.metrics.testCommandPassed).toBe(true)
+    expect(await readFile(join(result.workspace!, 'tests', 'check.sh'), 'utf8')).toBe('test -f agent-out.ts\n')
+    expect(result.warnings.join('\n')).toContain('tests/check.sh')
+  })
+
+  it('restores a held-out path to its base content before the agent', async () => {
+    await writeHeldOutTask('t12', { 'a.txt': 'held\n' }, { test: 'grep -q held a.txt' })
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const dir = await runBench(config, { task: 't12', variant: 'a' })
+    const result = await read(dir, 't12.a.json')
+    expect(result.metrics.testsPassedAtBase).toBe(true)
+    expect(result.metrics.testCommandPassed).toBe(true)
+    expect(await readFile(join(dir, 't12.a.patch'), 'utf8')).not.toContain('a.txt')
+    expect(await readFile(join(result.workspace!, 'a.txt'), 'utf8')).toBe('held\n')
+  })
+
+  it('warns when held-out tests already pass at base', async () => {
+    await writeHeldOutTask('t13', { 'check.sh': 'true\n' }, { test: 'sh check.sh' })
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't13', variant: 'a' }), 't13.a.json')
+    expect(result.metrics.testsPassedAtBase).toBe(true)
+    expect(result.warnings).toContain('held-out tests already pass at base: task is not fail-to-pass')
   })
 })

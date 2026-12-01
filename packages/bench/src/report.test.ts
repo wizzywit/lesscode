@@ -26,6 +26,7 @@ function result(over: {
   isError?: boolean | null
   measured?: boolean
   warnings?: string[]
+  heldOut?: number
 }): RunResult {
   const added = over.added ?? 10
   const deleted = over.deleted ?? 0
@@ -68,6 +69,7 @@ function result(over: {
       reuseExpected: 2,
       prCount: 1,
     },
+    heldOutApplied: over.heldOut ?? 0,
     warnings: over.warnings ?? [],
     errors: [],
   }
@@ -126,6 +128,26 @@ describe('renderReport', () => {
     expect(md).toMatch(/\| a \| baseline \| ok \| yes \| yes \|/)
     expect(md).toMatch(/\| b \| baseline \| ok \| yes \| n\/a \|/)
     expect(md).toMatch(/Tests already passing at base \| 1 \|/)
+  })
+
+  it('counts tasks with held-out tests that fail at base per variant', () => {
+    const md = renderReport([
+      result({ task: 'a', base: false, heldOut: 1 }),
+      result({ task: 'a', base: false, heldOut: 1 }),
+      result({ task: 'b', base: true, heldOut: 2 }),
+      result({ task: 'c', base: false, heldOut: 0 }),
+      result({ task: 'd', base: null, heldOut: 1 }),
+      result({ task: 'e', variant: 'v2', base: false, heldOut: 1 }),
+    ])
+    expect(md).toContain('| Base tests pass |')
+    expect(md).toMatch(/### baseline[\s\S]*Tasks with fail-to-pass tests \| 1 \|[\s\S]*### v2/)
+    expect(md).toMatch(/### v2[\s\S]*Tasks with fail-to-pass tests \| 1 \|/)
+  })
+
+  it('reads results written before held-out tests existed', () => {
+    const old = result({ task: 'a' }) as Partial<RunResult>
+    delete old.heldOutApplied
+    expect(renderReport([old as RunResult])).toMatch(/Tasks with fail-to-pass tests \| 0 \|/)
   })
 
   it('shows source size as additions plus deletions per row and per variant', () => {
