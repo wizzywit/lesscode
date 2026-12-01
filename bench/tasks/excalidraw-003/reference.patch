@@ -1,0 +1,59 @@
+diff --git a/packages/element/src/freedraw.ts b/packages/element/src/freedraw.ts
+new file mode 100644
+index 0000000..8c1c88e
+--- /dev/null
++++ b/packages/element/src/freedraw.ts
+@@ -0,0 +1,41 @@
++import { simplify } from "points-on-curve";
++
++import { getSizeFromPoints } from "@excalidraw/common";
++
++import type { LocalPoint } from "@excalidraw/math";
++
++import { newElementWith } from "./mutateElement";
++
++import type { ExcalidrawFreeDrawElement } from "./types";
++
++/**
++ * Drops the points of a freedraw stroke that lie within `tolerance` scene
++ * units of the stroke drawn through the remaining points. Pressures follow
++ * the points they belong to.
++ */
++export const reduceFreedrawPoints = (
++  element: ExcalidrawFreeDrawElement,
++  tolerance: number,
++): ExcalidrawFreeDrawElement => {
++  const { points, pressures } = element;
++  if (points.length < 3) {
++    return { ...element };
++  }
++
++  const kept = simplify(
++    points as unknown as [number, number][],
++    tolerance,
++  ) as unknown as LocalPoint[];
++
++  const indexOf = new Map(points.map((point, index) => [point, index]));
++  const keptPressures =
++    pressures.length === points.length
++      ? kept.map((point) => pressures[indexOf.get(point)!])
++      : pressures;
++
++  return newElementWith(element, {
++    points: kept,
++    pressures: keptPressures,
++    ...getSizeFromPoints(kept),
++  });
++};
+diff --git a/packages/element/src/index.ts b/packages/element/src/index.ts
+index 8732bd9..2f470ee 100644
+--- a/packages/element/src/index.ts
++++ b/packages/element/src/index.ts
+@@ -77,6 +77,7 @@ export * from "./flowchart";
+ export * from "./arrows/focus";
+ export * from "./fractionalIndex";
+ export * from "./frame";
++export * from "./freedraw";
+ export * from "./groups";
+ export * from "./heading";
+ export * from "./image";

@@ -1,0 +1,20 @@
+{
+  "id": "excalidraw-002",
+  "repo": "https://github.com/excalidraw/excalidraw.git",
+  "commit": "ea74995af2260a06eae269a4fc814d7b574dbd71",
+  "prompt": "We want an area readout for shapes in the stats panel. As a first step, add an exported `getElementArea(element)` to `packages/element/src/sizeHelpers.ts` that returns the area an element covers in scene units. Rectangles: width times height. Diamonds: half of that. Ellipses: the ellipse that fills the element's box. Ignore rounded corners and stroke width. For lines and freedraw strokes, use the region their points enclose, closing the shape from the last point back to the first whether or not the line is closed; the drawing direction must not matter, and a line with fewer than three points has area 0. Return `null` for every other element type (arrows, text, images, frames and so on). Add tests.",
+  "setup": "yarn install --frozen-lockfile",
+  "test": "yarn vitest run packages/element packages/math && yarn test:typecheck",
+  "expectedReuse": [
+    {
+      "symbol": "polygonArea",
+      "from": "packages/math/src/polygon.ts",
+      "alternatives": [
+        "polygonSignedArea"
+      ]
+    }
+  ],
+  "heldOut": [
+    "packages/element/tests/shapeArea.test.ts"
+  ]
+}

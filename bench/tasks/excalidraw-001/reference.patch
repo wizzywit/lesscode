@@ -1,0 +1,37 @@
+diff --git a/packages/element/src/stickyNote.ts b/packages/element/src/stickyNote.ts
+index d68bd1b..0aa9269 100644
+--- a/packages/element/src/stickyNote.ts
++++ b/packages/element/src/stickyNote.ts
+@@ -1,4 +1,5 @@
+ import {
++  COLOR_PALETTE,
+   DEFAULT_ELEMENT_PROPS,
+   DEFAULT_STICKY_NOTE_BG,
+   MIN_FONT_SIZE,
+@@ -14,6 +15,7 @@ import {
+   STICKY_NOTE_SHADOW_OFFSET,
+   getFontString,
+   getLineHeight,
++  isColorDark,
+   isTransparent,
+   seededRandom,
+ } from "@excalidraw/common";
+@@ -81,6 +83,18 @@ export const normalizeStickyNoteBackgroundColor = (
+     : backgroundColor;
+ };
+ 
++/**
++ * The text color that stays readable on a note with `backgroundColor`:
++ * white on dark notes, the default stroke color otherwise.
++ */
++export const getStickyNoteTextColor = (
++  backgroundColor: string | null | undefined,
++) => {
++  return isColorDark(normalizeStickyNoteBackgroundColor(backgroundColor))
++    ? COLOR_PALETTE.white
++    : DEFAULT_ELEMENT_PROPS.strokeColor;
++};
++
+ /**
+  * The update that applies a picked color to an element under the sticky
+  * note policy: a note is always filled and its label — the visible text,

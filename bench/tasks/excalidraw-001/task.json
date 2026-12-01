@@ -1,0 +1,17 @@
+{
+  "id": "excalidraw-001",
+  "repo": "https://github.com/excalidraw/excalidraw.git",
+  "commit": "ea74995af2260a06eae269a4fc814d7b574dbd71",
+  "prompt": "Sticky notes can have any background color, but the text on a note always starts out in the default near-black, so on a navy or charcoal note it is almost unreadable. Add an exported `getStickyNoteTextColor(backgroundColor)` to `packages/element/src/stickyNote.ts` that returns the text color to use on a note with that background: white (`#ffffff`) when the background is dark, and the default stroke color (`#1e1e1e`) when it is light. A missing (`null`, `undefined` or empty) or transparent background means the note shows its default color, so answer for that color. We will hook it into the note tools in a follow-up; for now add the function and tests.",
+  "setup": "yarn install --frozen-lockfile",
+  "test": "yarn vitest run packages/element packages/common && yarn test:typecheck",
+  "expectedReuse": [
+    {
+      "symbol": "isColorDark",
+      "from": "packages/common/src/colors.ts"
+    }
+  ],
+  "heldOut": [
+    "packages/element/tests/noteLabelColor.test.ts"
+  ]
+}

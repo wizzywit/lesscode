@@ -1,0 +1,17 @@
+{
+  "id": "excalidraw-003",
+  "repo": "https://github.com/excalidraw/excalidraw.git",
+  "commit": "ea74995af2260a06eae269a4fc814d7b574dbd71",
+  "prompt": "Freehand strokes drawn with a pen or a high-rate mouse carry hundreds of points each, which bloats saved scenes. Add a new module `packages/element/src/freedraw.ts` that exports `reduceFreedrawPoints(element, tolerance)`, and export it from the element package's index. It returns a copy of a freedraw element with the points the stroke can do without removed, and leaves the original element untouched. Use the Ramer-Douglas-Peucker rule: the first and last points always stay; between two kept points, find the point farthest from the straight segment joining them, and if it is more than `tolerance` scene units away, keep it and repeat on both halves; otherwise drop every point in between. Kept points keep their order. When the element stores one pressure per point, keep the pressures of the kept points; when it simulates pressure (no stored pressures), leave `pressures` empty. Update `width` and `height` to the extent of the kept points; `x` and `y` stay. Strokes with fewer than three points come back unchanged. Add tests.",
+  "setup": "yarn install --frozen-lockfile",
+  "test": "yarn vitest run packages/element packages/math && yarn test:typecheck",
+  "expectedReuse": [
+    {
+      "symbol": "points-on-curve",
+      "from": "points-on-curve"
+    }
+  ],
+  "heldOut": [
+    "packages/element/tests/strokePoints.test.ts"
+  ]
+}

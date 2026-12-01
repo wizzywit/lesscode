@@ -1,0 +1,27 @@
+{
+  "id": "excalidraw-004",
+  "repo": "https://github.com/excalidraw/excalidraw.git",
+  "commit": "ea74995af2260a06eae269a4fc814d7b574dbd71",
+  "prompt": "We are adding a frame navigator that lists the frames on the canvas alphabetically. Add an exported `sortFramesByName(elements)` to `packages/element/src/frame.ts`. It takes a list of scene elements and returns its non-deleted frames, AI frames included, ordered by the name each frame shows on the canvas; a frame without a name shows its default label (\"Frame\", or \"AI Frame\" for AI frames). Order names the way a person expects: ignore letter case, sort accented letters with their base letter (\"Émile\" before \"Eve\"), and compare numbers inside names by value (\"Frame 2\" before \"Frame 10\"). Names that differ only in case or accents keep their original order. Do not reorder the array that is passed in. Add tests.",
+  "setup": "yarn install --frozen-lockfile",
+  "test": "yarn vitest run packages/element && yarn test:typecheck",
+  "expectedReuse": [
+    {
+      "symbol": "Collator",
+      "from": "Intl (platform API)",
+      "alternatives": [
+        "localeCompare"
+      ]
+    },
+    {
+      "symbol": "getFrameLikeTitle",
+      "from": "packages/element/src/frame.ts",
+      "alternatives": [
+        "getDefaultFrameName"
+      ]
+    }
+  ],
+  "heldOut": [
+    "packages/element/tests/frameOrder.test.ts"
+  ]
+}
