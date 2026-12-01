@@ -1,0 +1,11 @@
+{
+  "id": "odudu-003",
+  "repo": "https://github.com/wizzywit/odudu.git",
+  "commit": "ae570a8ef59c5d49b2d4e79c5097e68ca46791c0",
+  "prompt": "When an agent asks a person to approve a request, the approval page the person opens from the notice names the agent by its base client name, even when the client has a translated name for the language the page is shown in. Show the agent's name in the page's language instead. When there is no exact match, fall back the way language tags usually do (a page in fr-CA should use a French name), and use the base name when there is no translation at all. Add tests.",
+  "setup": "pnpm install --frozen-lockfile",
+  "test": "pnpm vitest run --project unit packages/protocol-oidc",
+  "expectedReuse": [
+    { "symbol": "lookupLocalised", "from": "packages/contracts/src/localised-text.ts" }
+  ]
+}

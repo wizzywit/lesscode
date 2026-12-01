@@ -1,0 +1,12 @@
+{
+  "id": "odudu-002",
+  "repo": "https://github.com/wizzywit/odudu.git",
+  "commit": "ae570a8ef59c5d49b2d4e79c5097e68ca46791c0",
+  "prompt": "In the admin console's audit trail page, exporting events ends with a message like \"Saved acme-audit-2026-10-12.ndjson, 12,345 events.\" Admins attach these files to support tickets and want to know how big the file is first. Add the size of the saved file to that message, for example \"Saved acme-audit-2026-10-12.ndjson, 12,345 events, 1.2 MiB.\" The size is the size of the file as saved. Update the existing tests and add any new ones the change needs.",
+  "setup": "pnpm install --frozen-lockfile",
+  "test": "pnpm vitest run --project dom apps/admin-console/src/pages/audit",
+  "expectedReuse": [
+    { "symbol": "bytesText", "from": "apps/admin-console/src/shared/lib/services/format.ts" },
+    { "symbol": "utf8Length", "from": "apps/admin-console/src/shared/lib/services/format.ts" }
+  ]
+}

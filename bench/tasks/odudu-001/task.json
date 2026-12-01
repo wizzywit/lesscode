@@ -1,0 +1,11 @@
+{
+  "id": "odudu-001",
+  "repo": "https://github.com/wizzywit/odudu.git",
+  "commit": "ae570a8ef59c5d49b2d4e79c5097e68ca46791c0",
+  "prompt": "In the self-service account API, the list of a person's ways to sign in (GET /tenants/{tenant}/me/credentials) should say whether their password has expired under the tenant's maximum password age setting. We want the account page to prompt people to change an expired password before their next sign-in gets interrupted by the update-password step. Add a boolean `expired` to each credential in that response: true only for a password credential that has run past the tenant's maximum age, false for every other credential. Keep the response schema and its description in step, and add tests for the new field.",
+  "setup": "pnpm install --frozen-lockfile",
+  "test": "pnpm vitest run --project unit packages/me packages/contracts",
+  "expectedReuse": [
+    { "symbol": "passwordExpired", "from": "packages/domain-identity/src/service/password-age.ts" }
+  ]
+}
