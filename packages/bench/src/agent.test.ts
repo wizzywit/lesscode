@@ -37,4 +37,33 @@ describe('runAgent', () => {
     expect(run.costUsd).toBeNull()
     expect(run.rawOutput).toContain('ENOENT')
   })
+
+  it('returns null usage for malformed JSON', async () => {
+    const run = await runAgent(fake('badjson'), 'do it', cwd, 10_000)
+    expect(run.exitCode).toBe(0)
+    expect(run.tokens).toBeNull()
+    expect(run.costUsd).toBeNull()
+  })
+
+  it('reports a non-zero exit with partial output', async () => {
+    const run = await runAgent(fake('crash'), 'do it', cwd, 10_000)
+    expect(run.exitCode).toBe(3)
+    expect(run.timedOut).toBe(false)
+    expect(run.rawOutput).toContain('partial output')
+  })
+
+  it('does not leave stdin open', async () => {
+    const run = await runAgent(fake('stdin'), 'do it', cwd, 10_000)
+    expect(run.timedOut).toBe(false)
+    expect(run.durationMs).toBeLessThan(2000)
+    expect(run.rawOutput).toContain('stdin closed')
+  })
+
+  it('resolves when spawn throws synchronously', async () => {
+    const run = await runAgent(fake('json'), 'bad\u0000prompt', cwd, 10_000)
+    expect(run.exitCode).toBeNull()
+    expect(run.timedOut).toBe(false)
+    expect(run.tokens).toBeNull()
+    expect(run.rawOutput).not.toBe('')
+  })
 })

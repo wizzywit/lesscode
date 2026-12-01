@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 
 export interface AgentConfig {
   command: string[]
@@ -53,9 +53,22 @@ export function runAgent(
     let settled = false
     let killTimer: NodeJS.Timeout | undefined
 
-    const child = spawn(bin, [...args, prompt], { cwd })
-    child.stdout.on('data', (d: Buffer) => { stdout += d })
-    child.stderr.on('data', (d: Buffer) => { stderr += d })
+    let child: ChildProcess
+    try {
+      child = spawn(bin, [...args, prompt], { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    } catch (err) {
+      resolve({
+        exitCode: null,
+        timedOut: false,
+        durationMs: Date.now() - start,
+        tokens: null,
+        costUsd: null,
+        rawOutput: err instanceof Error ? err.message : String(err),
+      })
+      return
+    }
+    child.stdout!.on('data', (d: Buffer) => { stdout += d })
+    child.stderr!.on('data', (d: Buffer) => { stderr += d })
 
     const timer = setTimeout(() => {
       timedOut = true

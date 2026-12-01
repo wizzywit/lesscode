@@ -5,6 +5,14 @@ if (mode === 'json') {
   console.log('{"usage":{"input_tokens":120,"output_tokens":45},"total_cost_usd":0.01}')
 } else if (mode === 'text') {
   console.log('plain text, no json')
+} else if (mode === 'badjson') {
+  console.log('{not json')
+} else if (mode === 'crash') {
+  console.log('partial output')
+  process.exit(3)
+} else if (mode === 'stdin') {
+  process.stdin.resume()
+  process.stdin.on('end', () => console.log('stdin closed'))
 } else if (mode === 'sleep') {
   setTimeout(() => {}, 5000)
 }
