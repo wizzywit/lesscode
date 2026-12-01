@@ -4,8 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { countClones } from './metrics.ts'
 import { runBench, type BenchConfig, type RunResult } from './run.ts'
+
+vi.mock('./metrics.ts', async (original) => {
+  const actual = await original<typeof import('./metrics.ts')>()
+  return { ...actual, countClones: vi.fn(actual.countClones) }
+})
 
 const run = promisify(execFile)
 const FAKE = fileURLToPath(new URL('../test-fixtures/fake-agent.mjs', import.meta.url))
@@ -85,5 +91,31 @@ describe('runBench', () => {
     expect(result.agent.rawOutput).toContain('Command failed')
     expect(result.metrics.testsPassed).toBe(false)
     expect(result.metrics.size.source.added).toBe(0)
+  })
+
+  it('continues with the next task when a workspace cannot be prepared', async () => {
+    const commit = 'a'.repeat(40)
+    await writeTask('t0', {}, commit, join(base, 'no-such-repo'))
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const dir = await runBench(config, { variant: 'a' })
+    const bad = await read(dir, 't0.a.json')
+    expect(bad.agent.exitCode).toBeNull()
+    expect(bad.agent.rawOutput).not.toBe('')
+    expect(bad.metrics.testsPassed).toBe(false)
+    const good = await read(dir, 't1.a.json')
+    expect(good.agent.exitCode).toBe(0)
+    expect(good.metrics.size.source.added).toBe(1)
+  })
+
+  it('keeps the size data when a later measurement fails', async () => {
+    vi.mocked(countClones).mockResolvedValueOnce(0).mockRejectedValueOnce(new Error('jscpd boom'))
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const dir = await runBench(config, { task: 't1', variant: 'a' })
+    const result = await read(dir, 't1.a.json')
+    expect(result.metrics.size.source.added).toBe(1)
+    expect(result.metrics.netSourceLines).toBe(1)
+    expect(result.metrics.testsPassed).toBe(true)
+    expect(result.metrics.duplicatedBlocksAdded).toBe(0)
+    expect(result.agent.rawOutput).toContain('jscpd boom')
   })
 })

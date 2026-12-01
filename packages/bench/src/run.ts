@@ -63,24 +63,6 @@ async function runSetup(cmd: string, cwd: string): Promise<void> {
   }
 }
 
-async function measure(
-  task: BenchTask,
-  dir: string,
-  clonesBefore: number,
-  diff: { numstat: string; patch: string },
-): Promise<RunMetrics> {
-  const size = countNumstat(diff.numstat)
-  return {
-    testsPassed: await runTests(task.test, dir),
-    size,
-    netSourceLines: size.source.added - size.source.deleted,
-    duplicatedBlocksAdded: (await countClones(dir)) - clonesBefore,
-    reuseHits: reuseHits(diff.patch, task.expectedReuse),
-    reuseExpected: task.expectedReuse.length,
-    prCount: 1,
-  }
-}
-
 async function writeResult(
   runDir: string,
   result: RunResult,
@@ -100,7 +82,17 @@ async function runOne(
 ): Promise<void> {
   const startedAt = new Date().toISOString()
   const base = { taskId: task.id, variant: variant.name, startedAt }
-  const dir = await prepareWorkspace(task, variant.name, workspaceRoot)
+  let dir: string
+  try {
+    dir = await prepareWorkspace(task, variant.name, workspaceRoot)
+  } catch (err) {
+    await writeResult(
+      runDir,
+      { ...base, agent: failedAgent(message(err)), metrics: emptyMetrics(task) },
+      '',
+    )
+    return
+  }
   console.error(`workspace ${task.id}.${variant.name}: ${dir}`)
 
   try {
@@ -124,7 +116,15 @@ async function runOne(
     agent = await runAgent(config.agent, task.prompt, dir, timeoutMs)
     const diff = await captureDiff(dir, task.commit)
     patch = diff.patch
-    metrics = await measure(task, dir, clonesBefore, diff)
+    const size = countNumstat(diff.numstat)
+    metrics = {
+      ...metrics,
+      size,
+      netSourceLines: size.source.added - size.source.deleted,
+      reuseHits: reuseHits(diff.patch, task.expectedReuse),
+    }
+    metrics.testsPassed = await runTests(task.test, dir)
+    metrics.duplicatedBlocksAdded = (await countClones(dir)) - clonesBefore
   } catch (err) {
     agent = { ...agent, rawOutput: `${agent.rawOutput}\n${message(err)}`.trim() }
   }
