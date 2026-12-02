@@ -161,6 +161,6 @@ describe('bench report', () => {
     )
     const out = await cli('rescore', dir)
     expect(out).toContain('r1: 0 rescored, 1 skipped, 0 failed')
-    expect(out).toContain('skipped a.baseline: the task has no heldOutTest')
+    expect(out).toContain('skipped a.baseline: the diff was not captured: nothing to replay')
   })
 })

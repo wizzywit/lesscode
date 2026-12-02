@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BenchConfig } from './config.ts'
 import { git, message } from './exec.ts'
-import { addFilterWarnings, agentFailed, harnessCommit, harnessDirty, type RunResult, runHeldOutTests, runSetup } from './run.ts'
+import { type SymbolIndex, updateIndex } from '@lesscode/core'
+import { parsePatch } from './metrics.ts'
+import {
+  addFilterWarnings, agentFailed, harnessCommit, harnessDirty, measureReuse, type RunResult, runHeldOutTests, runSetup, symbolCaches,
+} from './run.ts'
 import { type BenchTask, loadTasks } from './task.ts'
 import { overwriteHeldOut, prepareWorkspace } from './workspace.ts'
 
@@ -23,20 +27,32 @@ async function writeAtomically(file: string, text: string): Promise<void> {
   await rename(`${file}.tmp`, file)
 }
 
+/** Files whose change makes the replay install again before the final index is built. */
+const MANIFESTS = new Set(['package.json', 'pnpm-lock.yaml', 'yarn.lock', 'package-lock.json'])
+
+const changesManifest = (patch: string): boolean =>
+  parsePatch(patch).some((f) => MANIFESTS.has(f.path.split('/').at(-1) ?? f.path))
+
 /**
- * Replays the saved patch of one result in a fresh workspace and runs the task's held-out test
- * command. Setup runs after the patch is applied, so dependencies, generated clients and builds
- * match the agent's final source, as they would for anything the agent installed or rebuilt
- * (gitignored output is not in the patch). Returns the reason when the result is skipped; throws
+ * Adds the metrics a result lacks: the held-out test result, when the task has a held-out test
+ * command, and the index reuse. Replays only what they need in a fresh workspace: setup on the
+ * base checkout and the base index (index reuse), the saved patch, setup again after the patch
+ * (held-out result, or a patch that changes a manifest or lockfile, so installs, generated clients
+ * and builds match the agent's final source; gitignored output is not in the patch), the final
+ * index, and the held-out test command. Returns the reason when the result is skipped; throws
  * when replaying fails.
  */
 async function rescoreOne(task: BenchTask | undefined, result: RunResult, stem: string, runDir: string, root: string): Promise<string | null> {
-  if (!task?.heldOutTest) return 'the task has no heldOutTest'
-  if (result.metrics.heldOutPassed != null) return 'already has a held-out result'
+  const failedAgent = agentFailed(result.agent)
+  const needHeldOut = !!task?.heldOutTest && result.metrics.heldOutPassed == null
+  const needIndex = !!task && !failedAgent && result.metrics.reuseHitsIndexed == null
+  if (!task || (!needHeldOut && !needIndex)) return 'nothing to add'
   if (result.agentRan === false || NOT_REPLAYABLE.has(result.status)) return `status ${result.status}: nothing to replay`
 
   let replayed = false
-  if (agentFailed(result.agent)) {
+  result.metrics.reuseHitsIndexed ??= null
+  result.metrics.reuseWrapped ??= null
+  if (failedAgent) {
     result.metrics.heldOutPassed = false
   } else {
     replayed = true
@@ -44,17 +60,28 @@ async function rescoreOne(task: BenchTask | undefined, result: RunResult, stem: 
     const patch = await readFile(`${stem}.patch`, 'utf8')
     const { dir, home } = await prepareWorkspace(task, root)
     const infraRetries = result.infraRetries
+    const setup = async (): Promise<void> => {
+      if (task.setup) await runSetup(task.setup, dir)
+      if (result.variantSetup) await runSetup(result.variantSetup, dir)
+    }
     try {
+      let baseIndex: SymbolIndex | null = null
+      if (needIndex) {
+        await setup()
+        baseIndex = await updateIndex(dir, { cacheFile: symbolCaches(home).base })
+      }
       if (patch) {
         const file = join(home, 'replay.patch')
         await writeFile(file, patch)
         await git(dir, ['apply', file])
       }
-      if (task.setup) await runSetup(task.setup, dir)
-      if (result.variantSetup) await runSetup(result.variantSetup, dir)
-      await overwriteHeldOut(dir, task)
-      await addFilterWarnings(task, dir, result)
-      await runHeldOutTests(task, dir, runDir, result, patch)
+      if (needHeldOut || (needIndex && changesManifest(patch))) await setup()
+      if (baseIndex) await measureReuse(baseIndex, dir, home, patch, task, result)
+      if (needHeldOut) {
+        await overwriteHeldOut(dir, task)
+        await addFilterWarnings(task, dir, result)
+        await runHeldOutTests(task, dir, runDir, result, patch)
+      }
     } catch (err) {
       throw new Error(`${message(err)} (workspace kept: ${dir})`)
     }
@@ -67,9 +94,9 @@ async function rescoreOne(task: BenchTask | undefined, result: RunResult, stem: 
 }
 
 /**
- * Adds the held-out test result to every result in a run directory that lacks one, by replaying
- * the saved patch on the pinned commit. Costs no tokens; results that already have one are
- * skipped, so an interrupted rescore can be run again.
+ * Adds the held-out test result and the index reuse to every result in a run directory that lacks
+ * them, by replaying the saved patch on the pinned commit. Costs no tokens; results that have both
+ * are skipped, so an interrupted rescore can be run again.
  */
 export async function rescoreRun(config: BenchConfig, runDir: string): Promise<RescoreSummary> {
   const tasks = new Map((await loadTasks(config.tasksDir)).map((t) => [t.id, t]))
@@ -86,8 +113,9 @@ export async function rescoreRun(config: BenchConfig, runDir: string): Promise<R
       const skipped = await rescoreOne(tasks.get(result.taskId), result, stem, runDir, root)
       if (skipped === null) {
         summary.rescored.push(name)
-        const outcome = result.metrics.heldOutPassed === null ? 'n/a' : result.metrics.heldOutPassed ? 'yes' : 'no'
-        console.error(`rescored ${name}: held-out tests pass ${outcome}`)
+        const { heldOutPassed, reuseHitsIndexed, reuseExpected } = result.metrics
+        const outcome = heldOutPassed === null ? 'n/a' : heldOutPassed ? 'yes' : 'no'
+        console.error(`rescored ${name}: held-out tests pass ${outcome}, index reuse ${reuseHitsIndexed ?? 'n/a'}/${reuseExpected}`)
       } else {
         summary.skipped.push(`${name}: ${skipped}`)
       }

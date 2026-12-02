@@ -46,7 +46,7 @@ async function readConfig(path: string): Promise<BenchConfig> {
   return parseBenchConfig(raw, path)
 }
 
-/** Adds the held-out test result to each run's results; fails when any result could not be rescored. */
+/** Adds the held-out test result and the index reuse to each run's results; fails when any result could not be rescored. */
 async function rescore(config: BenchConfig, dirs: string[]): Promise<number> {
   let failed = 0
   for (const dir of dirs) {

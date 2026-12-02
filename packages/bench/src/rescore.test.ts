@@ -54,6 +54,7 @@ beforeEach(async () => {
   await mkdir(repo)
   await run('git', [...GIT, 'init', '-q'], { cwd: repo })
   await writeFile(join(repo, 'a.txt'), 'one\n')
+  await writeFile(join(repo, 'geo.ts'), 'export function polygonArea(p: number[]): number { return 0 }\n')
   await run('git', [...GIT, 'add', '-A'], { cwd: repo })
   await run('git', [...GIT, 'commit', '-q', '-m', 'first'], { cwd: repo })
   commit = (await run('git', ['rev-parse', 'HEAD'], { cwd: repo })).stdout.trim()
@@ -107,14 +108,81 @@ describe('rescoreRun', () => {
     const dir = await oldRun('t4', 'edit', 'sh check.sh')
     await rescoreRun(config, dir)
     const first = await readFile(join(dir, 't4.a.json'), 'utf8')
-    expect((await rescoreRun(config, dir)).skipped).toEqual(['t4.a: already has a held-out result'])
+    expect((await read(dir, 't4.a.json')).metrics.reuseHitsIndexed).toBe(0)
+    expect((await rescoreRun(config, dir)).skipped).toEqual(['t4.a: nothing to add'])
     expect(await readFile(join(dir, 't4.a.json'), 'utf8')).toBe(first)
   })
 
-  it('skips tasks without a held-out test command', async () => {
+  it('skips a task without a held-out test command when the result has the index reuse', async () => {
     await writeTask('t5', {})
     const dir = await runBench(config, { task: 't5' })
-    expect((await rescoreRun(config, dir)).skipped).toEqual(['t5.a: the task has no heldOutTest'])
+    expect((await read(dir, 't5.a.json')).metrics.reuseHitsIndexed).toBe(0)
+    expect((await rescoreRun(config, dir)).skipped).toEqual(['t5.a: nothing to add'])
+  })
+
+  const REUSE = [{ symbol: 'polygonArea', from: 'geo.ts' }]
+  const IMPORT = "import { polygonArea } from './geo'\nexport const y = polygonArea([])"
+
+  /** Rewrites a result as one written before the index reuse existed. */
+  async function dropIndexReuse(dir: string, name: string, change: (r: RunResult) => void = () => {}): Promise<RunResult> {
+    const result = await read(dir, name)
+    delete (result.metrics as Partial<RunResult['metrics']>).reuseHitsIndexed
+    delete (result.metrics as Partial<RunResult['metrics']>).reuseWrapped
+    change(result)
+    await writeFile(join(dir, name), JSON.stringify(result))
+    return result
+  }
+
+  it('adds the index reuse to a result that lacks it, for a task without a held-out test command', async () => {
+    await writeTask('t16', { expectedReuse: REUSE })
+    config.agent = { command: [process.execPath, FAKE, 'write-text', IMPORT] }
+    const dir = await runBench(config, { task: 't16' })
+    await dropIndexReuse(dir, 't16.a.json')
+    expect(await rescoreRun(config, dir)).toEqual({ rescored: ['t16.a'], skipped: [], failed: [] })
+    const after = await read(dir, 't16.a.json')
+    expect(after.metrics).toMatchObject({ reuseHits: 1, reuseHitsIndexed: 1, reuseWrapped: 0, heldOutPassed: null })
+    expect(after.rescore?.replayed).toBe(true)
+    expect(await readdir(join(base, 'ws', 'pcb-ws'))).toEqual([])
+  })
+
+  it('adds the index reuse and keeps the held-out result the result already has', async () => {
+    const dir = await oldRun('t17', 'write-text', 'sh check.sh', { expectedReuse: REUSE })
+    await rescoreRun(config, dir)
+    const before = await dropIndexReuse(dir, 't17.a.json', (r) => {
+      r.metrics.heldOutPassed = false
+    })
+    expect((await rescoreRun(config, dir)).rescored).toEqual(['t17.a'])
+    const after = await read(dir, 't17.a.json')
+    expect(after.metrics.heldOutPassed).toBe(false)
+    expect(after.tests.heldOut).toEqual(before.tests.heldOut)
+    expect(typeof after.metrics.reuseHitsIndexed).toBe('number')
+  })
+
+  it('runs setup again after the patch for the index alone only when the patch changes a manifest', async () => {
+    const log = join(base, 'setup.log')
+    await writeTask('t18', { setup: `echo ran >> '${log}'` })
+    const plain = await runBench(config, { task: 't18' })
+    config.agent = { command: [process.execPath, FAKE, 'edit-scripts'] }
+    const manifest = await runBench(config, { task: 't18' })
+    await dropIndexReuse(plain, 't18.a.json')
+    await dropIndexReuse(manifest, 't18.a.json')
+    await rm(log)
+    await rescoreRun(config, plain)
+    expect((await readFile(log, 'utf8')).trim().split('\n')).toHaveLength(1)
+    await rm(log)
+    await rescoreRun(config, manifest)
+    expect((await readFile(log, 'utf8')).trim().split('\n')).toHaveLength(2)
+  })
+
+  it('leaves the index reuse null for a failed agent without replaying it', async () => {
+    const dir = await oldRun('t19', 'crash', 'sh check.sh')
+    await dropIndexReuse(dir, 't19.a.json')
+    expect((await rescoreRun(config, dir)).rescored).toEqual(['t19.a'])
+    const after = await read(dir, 't19.a.json')
+    expect(after.metrics.heldOutPassed).toBe(false)
+    expect(after.metrics.reuseHitsIndexed).toBeNull()
+    expect(after.rescore?.replayed).toBe(false)
+    expect((await rescoreRun(config, dir)).skipped).toEqual(['t19.a: nothing to add'])
   })
 
   it('leaves the result unchanged and keeps the workspace when the patch does not apply', async () => {
