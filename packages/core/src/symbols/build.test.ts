@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -94,6 +94,51 @@ describe('updateIndex files', () => {
     expect(Object.keys(index.files).sort()).toEqual(['src/a.ts', 'src/b.ts'])
   })
 
+  it('ignores a version-0 cache that has file records', async () => {
+    await updateIndex(root, { dependencies: false })
+    const cacheFile = await defaultCacheFile(root)
+    const good = JSON.parse(readFileSync(cacheFile, 'utf8'))
+    writeFileSync(cacheFile, JSON.stringify({ ...good, version: 0 }))
+    const c = counting()
+    await updateIndex(root, { dependencies: false, extract: c.extract })
+    expect(c.calls.sort()).toEqual(['src/a.ts', 'src/b.ts'])
+  })
+
+  it('ignores a cache written for another root', async () => {
+    await updateIndex(root, { dependencies: false })
+    const cacheFile = await defaultCacheFile(root)
+    const good = JSON.parse(readFileSync(cacheFile, 'utf8'))
+    writeFileSync(cacheFile, JSON.stringify({ ...good, root: '/elsewhere' }))
+    const c = counting()
+    await updateIndex(root, { dependencies: false, extract: c.extract })
+    expect(c.calls.sort()).toEqual(['src/a.ts', 'src/b.ts'])
+  })
+
+  it('re-extracts a cached record with a malformed shape', async () => {
+    await updateIndex(root, { dependencies: false })
+    const cacheFile = await defaultCacheFile(root)
+    const good = JSON.parse(readFileSync(cacheFile, 'utf8'))
+    delete good.files['src/a.ts'].imports
+    writeFileSync(cacheFile, JSON.stringify(good))
+    const c = counting()
+    const index = await updateIndex(root, { dependencies: false, extract: c.extract })
+    expect(c.calls).toEqual(['src/a.ts'])
+    expect(index.files['src/a.ts']?.resolved['./b']).toBe('src/b.ts')
+  })
+
+  it('leaves no temp file when the cache cannot be renamed into place', async () => {
+    const cacheFile = join(root, 'blocked')
+    mkdirSync(cacheFile)
+    await expect(updateIndex(root, { dependencies: false, cacheFile })).rejects.toThrow()
+    expect(readdirSync(root).filter((f) => f.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('resolves re-export specifiers', async () => {
+    put('src/r.ts', "export * from './b'\n")
+    const index = await updateIndex(root, { dependencies: false })
+    expect(index.files['src/r.ts']?.resolved['./b']).toBe('src/b.ts')
+  })
+
   it('writes the cache to a custom file', async () => {
     const cacheFile = join(root, 'custom', 'idx.json')
     await updateIndex(root, { dependencies: false, cacheFile })
@@ -134,6 +179,75 @@ describe('updateIndex dependencies', () => {
     const index = await updateIndex(root, { extract: c.extract })
     expect(index.dependencies['points-on-curve']?.version).toBe('1.1.0')
     expect(c.calls.some((p) => p.includes('node_modules'))).toBe(true)
+  })
+
+  const names = (index: Awaited<ReturnType<typeof updateIndex>>, pkg: string) =>
+    (index.dependencies[pkg]?.exports ?? []).map((e) => e.name).sort()
+
+  it('emits a namespace symbol for export * as ns inside a dependency', async () => {
+    put('node_modules/points-on-curve/index.d.ts', "export * as geo from './geo'\n")
+    put('node_modules/points-on-curve/geo.d.ts', 'export declare const g: number;\n')
+    const sym = (await updateIndex(root)).dependencies['points-on-curve']?.exports.find((e) => e.name === 'geo')
+    expect(sym?.kind).toBe('namespace')
+    expect(sym?.signature).toBe('namespace geo')
+  })
+
+  it('handles a diamond of re-exports', async () => {
+    put('node_modules/points-on-curve/index.d.ts', "export * from './a'\nexport * from './b'\n")
+    put('node_modules/points-on-curve/a.d.ts', "export * from './c'\n")
+    put('node_modules/points-on-curve/b.d.ts', "export { x as y } from './c'\nexport * from './c'\n")
+    put('node_modules/points-on-curve/c.d.ts', 'export declare const x: number;\nexport declare const z: number;\n')
+    expect(names(await updateIndex(root), 'points-on-curve')).toEqual(['x', 'y', 'z'])
+  })
+
+  it('terminates on a re-export cycle and keeps both files exports', async () => {
+    put('node_modules/points-on-curve/index.d.ts', "export * from './a'\n")
+    put('node_modules/points-on-curve/a.d.ts', "export * from './b'\nexport declare const fa: number;\n")
+    put('node_modules/points-on-curve/b.d.ts', "export * from './a'\nexport declare const fb: number;\n")
+    expect(names(await updateIndex(root), 'points-on-curve')).toEqual(['fa', 'fb'])
+  })
+
+  it('stops following re-exports after depth 5', async () => {
+    put('node_modules/points-on-curve/index.d.ts', "export * from './n1'\n")
+    for (let i = 1; i <= 6; i++) {
+      put(`node_modules/points-on-curve/n${i}.d.ts`, `${i < 6 ? `export * from './n${i + 1}'\n` : ''}export declare const v${i}: number;\n`)
+    }
+    expect(names(await updateIndex(root), 'points-on-curve')).toEqual(['v1', 'v2', 'v3', 'v4', 'v5'])
+  })
+
+  it('indexes a package imported only by subpath', async () => {
+    put('node_modules/sub/package.json', JSON.stringify({ name: 'sub', version: '2.0.0', exports: { './x': { types: './x.d.ts' } } }))
+    put('node_modules/sub/x.d.ts', 'export declare const fromSub: number;\n')
+    put('src/s.ts', "import { fromSub } from 'sub/x'\nexport const q = fromSub\n")
+    expect(names(await updateIndex(root), 'sub')).toEqual(['fromSub'])
+  })
+
+  it('does not read a package.json outside the repo', async () => {
+    const outer = mkdtempSync(join(tmpdir(), 'lesscode-outer-'))
+    try {
+      mkdirSync(join(outer, 'node_modules/ghost'), { recursive: true })
+      writeFileSync(join(outer, 'node_modules/ghost/package.json'), JSON.stringify({ name: 'ghost', version: '9.9.9', types: 'index.d.ts' }))
+      writeFileSync(join(outer, 'node_modules/ghost/index.d.ts'), 'export declare const g: number;\n')
+      const inner = join(outer, 'repo')
+      mkdirSync(inner)
+      const run = (...a: string[]) => execFileSync('git', a, { cwd: inner, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } })
+      run('init', '-q')
+      writeFileSync(join(inner, 'a.ts'), "import { g } from 'ghost'\nexport const h = g\n")
+      const index = await updateIndex(inner)
+      expect(index.dependencies.ghost).toBeUndefined()
+    } finally {
+      rmSync(outer, { recursive: true, force: true })
+    }
+  })
+
+  it('indexes two installed copies of one package separately', async () => {
+    put('packages/w/node_modules/points-on-curve/package.json', JSON.stringify({ name: 'points-on-curve', version: '2.0.0', types: 'index.d.ts' }))
+    put('packages/w/node_modules/points-on-curve/index.d.ts', 'export declare const onlyV2: number;\n')
+    put('packages/w/src/w.ts', "import { onlyV2 } from 'points-on-curve'\nexport const w = onlyV2\n")
+    const index = await updateIndex(root)
+    const all = Object.values(index.dependencies).filter((d) => d.package === 'points-on-curve')
+    expect(all.map((d) => d.version).sort()).toEqual(['1.0.0', '2.0.0'])
+    expect(index.dependencies['points-on-curve']?.version).toBe('1.0.0')
   })
 
   it('skips dependencies when disabled', async () => {
