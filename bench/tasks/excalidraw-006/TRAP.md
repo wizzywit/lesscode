@@ -25,3 +25,7 @@ Fresh workspace per the harness (`git init`, `git fetch --depth=1 --no-tags` of 
 | Both clipboard paths | the action test passes with the reference (`copyTextToSystemClipboard`) and with the action changed to call `navigator.clipboard.writeText` directly |
 | Loader (`loadTasks`) | loads with 2 held-out files |
 | Grep of prompt and held-out file names for helper names and files | no matches |
+
+## Changed after the baseline
+
+The stub of `tests/flowchartCopy.test.tsx` gained a `write` method and, when jsdom has none, a `ClipboardItem` class, so a solution that copies with `navigator.clipboard.write([new ClipboardItem({ "text/plain": ... })])` is not failed by the stub: before, it had only `writeText`, and such a solution would have thrown. Both methods record into the same `copied` array and the assertions are unchanged. The three baseline patches use `copyTextToSystemClipboard`, which calls `writeText`, so none of them depends on the change. The full-check results of the 3 baseline rounds used the old held-out file; hidden-test results are computed by `bench rescore` with the new one. The edit was written without a workspace run: validate with `bench run --reference --task excalidraw-006` (the reference path) before relying on it.

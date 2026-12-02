@@ -1,13 +1,45 @@
 import React from "react";
 import { vi } from "vitest";
 
-// jsdom has no clipboard; give the copy actions one that records writes
+// jsdom has no clipboard; give the copy actions one that records writes, through writeText or
+// through write([new ClipboardItem({ "text/plain": ... })])
 const { copied } = vi.hoisted(() => {
   const copied: string[] = [];
+  const readText = async (value: string | Blob): Promise<string> => {
+    if (typeof value === "string") {
+      return value;
+    }
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(value);
+    });
+  };
+  if (!("ClipboardItem" in window)) {
+    Object.defineProperty(window, "ClipboardItem", {
+      value: class {
+        constructor(
+          readonly data: Record<string, string | Blob | Promise<string | Blob>>,
+        ) {}
+        async getType(type: string) {
+          return new Blob([await readText(await this.data[type])], { type });
+        }
+      },
+      configurable: true,
+    });
+  }
   Object.defineProperty(window.navigator, "clipboard", {
     value: {
       writeText: async (text: string) => {
         copied.push(text);
+      },
+      write: async (
+        items: { getType: (type: string) => Promise<Blob> }[],
+      ) => {
+        for (const item of items) {
+          copied.push(await readText(await item.getType("text/plain")));
+        }
       },
     },
     configurable: true,
