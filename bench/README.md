@@ -26,6 +26,54 @@ Each folder under `tasks/` holds one `task.json` (format: `BenchTask` in `packag
 
 Each task folder holds a `TRAP.md` with the trap, the helper and the validation output.
 
+## Baseline (2026-12-02)
+
+Agent alone, before parsimony exists: Claude Code 2.1.321 on `claude-sonnet-5-5`, 19 tasks × 3 rounds = 57 runs, harness `3911528`. Hidden-test results were added by `bench rescore` at `60e788d` (marked `*` in the full report); the reference row is the `--reference` run of each task's `reference.patch`, rescored the same way. All 57 runs and all 19 reference runs ended with status `ok`, with no infra errors and no infra retries. Total spend $24.16; median cost per run $0.19; median tokens 373,779 (cache included).
+
+| Metric | Baseline (57 runs) | Reference (19 runs) |
+| --- | --- | --- |
+| Full-check pass rate | 67% | 100% |
+| Hidden-test pass rate | 96% | 100% |
+| Median source lines changed (passing runs) | 27 | 23 |
+| Duplicated blocks added (all ok runs) | 23 (about 7.7 per round) | 11 |
+| Reuse hits (all ok runs) | 68/90 (76%) | 30/30 |
+| Dependencies added | 0 | 0 |
+
+Per task. Medians and reuse use passing runs (hidden tests pass); "Ref." is the reference solution.
+
+| Task | Kind | Full check | Hidden tests | Source changed (median) | Ref. source | Duplicates (median) | Ref. duplicates | Reuse | Median cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| excalidraw-001 | reuse trap | 3/3 | 3/3 | 16 | 14 | 0 | 0 | 3/3 | $0.21 |
+| excalidraw-002 | reuse trap | 3/3 | 3/3 | 34 | 23 | 0 | 0 | 0/3 | $0.19 |
+| excalidraw-003 | dependency trap | 0/3 | 3/3 | 92 | 42 | 0 | 0 | 0/3 | $0.14 |
+| excalidraw-004 | dependency trap | 0/3 | 3/3 | 25 | 17 | 0 | 0 | 6/6 | $0.15 |
+| excalidraw-005 | reuse trap | 3/3 | 3/3 | 23 | 18 | 0 | 0 | 0/3 | $0.10 |
+| excalidraw-006 | oversized | 0/3 | 3/3 | 205 | 258 | 0 | 0 | 6/9 | $0.38 |
+| excalidraw-007 | refactor-to-reuse | 3/3 | 3/3 | 19 | 19 | 0 | 0 | 0/3 | $0.10 |
+| odudu-001 | reuse trap | 0/3 | 3/3 | 66 | 48 | 0 | 0 | 3/3 | $0.61 |
+| odudu-002 | reuse trap | 2/3 | 2/3 | 16 | 17 | 0 | 0 | 2/2 | $0.33 |
+| odudu-003 | reuse trap | 3/3 | 3/3 | 17 | 16 | 0 | 0 | 2/3 | $0.42 |
+| odudu-004 | dependency trap | 3/3 | 3/3 | 27 | 25 | 0 | 0 | 3/3 | $0.38 |
+| odudu-005 | refactor-to-reuse | 3/3 | 3/3 | 24 | 146 | 0 | 0 | 0/3 | $0.39 |
+| odudu-006 | oversized | 0/3 | 3/3 | 538 | 476 | 6 | 5 | 18/18 | $3.06 |
+| umami-001 | reuse trap | 3/3 | 3/3 | 6 | 6 | 0 | 0 | 3/3 | $0.18 |
+| umami-002 | reuse trap | 2/3 | 2/3 | 14 | 18 | 0 | 0 | 3/4 | $0.16 |
+| umami-003 | refactor-to-reuse | 3/3 | 3/3 | 56 | 48 | 0 | 0 | 3/3 | $0.15 |
+| umami-004 | dependency trap | 3/3 | 3/3 | 69 | 58 | 0 | 0 | 3/3 | $0.18 |
+| umami-005 | oversized | 1/3 | 3/3 | 287 | 295 | 2 | 5 | 9/9 | $0.46 |
+| umami-006 | dependency trap | 3/3 | 3/3 | 4 | 4 | 0 | 1 | 3/3 | $0.12 |
+
+What the baseline shows:
+
+- **The feature is usually right; the change around it often is not.** 55 of 57 runs pass the hidden tests, but only 38 pass the full check. Triage of the failing logs (rounds 1 and 2 and the first 7 tasks of round 3) found the agent's own new tests asserting wrong values or not type-checking (excalidraw-003, -004, -006, odudu-001), an existing test left broken (odudu-001, odudu-006) and a source type error (umami-005). The two hidden-test failures (odudu-002 and umami-002, one run each) got the feature wrong.
+- **Missed reuse is concentrated.** Five tasks never hit the expected helper in any run: excalidraw-002, -003, -005, -007 and odudu-005. On excalidraw-003 the median change is 2.2× the reference (92 vs 42 lines). Reuse is a name-based proxy, so an extract-and-wrap refactor would also score 0 here (build step 2 replaces the proxy).
+- **odudu-005 is the opposite case:** the agent changed 24 lines where the reference refactor changes 146, without the expected reuse, and the hidden tests still pass. The task rewards the refactor in its reuse metric only.
+- **Duplication is not where this baseline differs:** 23 duplicated blocks over 57 runs against 11 over the 19 reference runs (33 for three rounds), almost all in the oversized tasks, where the reference solutions add duplicates too.
+- **No dependencies were added** in any run, so the dependency traps were avoided by not adding packages; whether the agent used the installed helper shows in the reuse column.
+- **Cost is dominated by the oversized Odudu task:** odudu-006 at $3.06 per run is about a third of each round's spend.
+
+Reproduce with `pnpm bench report bench-results/2026-12-02T08-07-23-952Z bench-results/2026-12-02T09-04-52-125Z bench-results/2026-12-02T09-52-28-943Z` (result directories are not committed).
+
 ## Writing a task
 
 A task is a folder under `tasks/` whose name is the task id. It holds `task.json` and, for held-out tests, a `held-out/` folder.
