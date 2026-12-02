@@ -175,10 +175,10 @@ Metric definitions follow RECAP and SlopCodeBench where they apply.
 ## Build order
 
 1. Benchmark harness and baseline numbers, including dependency metrics.
-2. Symbol index, plus reuse search over MCP, plus the e18e native-replacement lookup.
+2. Symbol index, plus reuse search over MCP, plus the e18e native-replacement lookup. The benchmark's reuse metric then moves from the name-based proxy to the symbol index, so a refactor that extracts the logic into a new function and wraps the old helper counts as reuse.
 3. Claude Code hooks: new-export block and reuse receipt.
-4. Size counter, gate, and PR reuse report.
-4b. Dependency vetting (hook and gate) and the PR Dependency report; then package suggestions.
+4. Size counter, gate, and PR reuse report. The size counter reads `git diff --numstat -z --no-renames`, so rename braces, tabs and quoted paths never reach the parser, and tests cover each of those forms. Path-class matchers are compiled once per config, since the gate runs on every hook call and PR.
+4b. Dependency vetting (hook and gate) and the PR Dependency report; then package suggestions. This includes the benchmark's `--vet` metric over the dependencies each run adds; the registry check the harness already records (`dependenciesMissingNames`) is its input.
 5. Stack planning and plain git branches.
 6. ESLint plugin.
 7. Codex, Copilot, and Gemini adapters.
