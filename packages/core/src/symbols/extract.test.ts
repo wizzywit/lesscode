@@ -273,3 +273,14 @@ describe('extractFile memberUses forms', () => {
     expect(extractFile('a.ts', "import * as g from './g'; export const p: g.Point = g['z']").memberUses).toEqual(['g.Point', 'g.z'])
   })
 })
+
+describe('extractFile export = expressions', () => {
+  it('records a non-identifier export = as default', () => {
+    expect(one('a.ts', 'export = { a: 1 }')).toEqual([
+      { name: 'default', kind: 'const', line: 1, signature: 'default', doc: '', uses: [] },
+    ])
+    expect(one('a.ts', 'export = function () {}')).toEqual([
+      { name: 'default', kind: 'function', line: 1, signature: 'default()', doc: '', uses: [] },
+    ])
+  })
+})

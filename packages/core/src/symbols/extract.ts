@@ -403,7 +403,7 @@ export function extractFile(path: string, text: string): Extracted {
       const imp = id !== undefined ? importSources.get(id) : undefined
       if (target) add(symbolFrom('default', target, sf))
       else if (imp) reExportImport(imp, 'default', false)
-      else if (!stmt.isExportEquals) add(defaultExpressionSymbol(stmt.expression, stmt, sf))
+      else if (!(stmt.isExportEquals && id !== undefined)) add(defaultExpressionSymbol(stmt.expression, stmt, sf))
     } else if (hasModifier(stmt, ts.SyntaxKind.ExportKeyword)) {
       for (const { name, decl } of declarationsOf(stmt, sf)) add(symbolFrom(name, decl, sf))
     }
