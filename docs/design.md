@@ -29,7 +29,7 @@ Conclusion: the product enforces rules deterministically. It does not rely on pr
 
 When the agent introduces a new exported symbol (function, component, hook, class, type), the engine searches for existing equivalents in layers:
 
-1. Symbol index built with the TypeScript compiler API: names, signatures, JSDoc, import graph. Cached on disk by file hash and updated incrementally.
+1. Symbol index built with the TypeScript compiler API: names, signatures, JSDoc, import graph. Cached on disk by file hash and updated incrementally. Known limit: a namespace import used only as a whole value (passed around, with no `ns.member` access) is not counted as a reference to any export, because the index cannot tell which member is reused.
 2. Structural clone check, wrapping jscpd v5 (a Rust binary shipped on npm as per-platform optional dependencies; spawned as a process, since v5 has no in-process Node API). If the benchmark shows it misses renamed clones, evaluate dupehound or a normalization pass.
 3. Local code-embedding model for semantic candidates.
 4. LLM judge on the top few candidates only. Provider is configurable; the default is a small Claude model with the user's API key. Without a key, the judge is skipped and matches only warn.
@@ -156,6 +156,24 @@ Measured on Odudu (pnpm/turbo monorepo, about 6,000 TypeScript files, about 744k
 
 If the targets are missed, consider moving the index to Rust.
 
+Measured 2026-12-02 on Odudu at `ae570a8` (7,978 tracked files; the index holds the 2,861 source files left after the size counter's path classes drop tests, docs and generated code, plus 118 installed dependency copies), Apple M1 Pro, Node 24.15, 20 runs each, with `node packages/core/src/index-perf.ts <repo>` and `node packages/mcp/src/mcp-perf.ts <repo>`:
+
+| Measure | p50 | p95 |
+| --- | --- | --- |
+| One-file change: `updateIndex` + `searchSymbols` | 347 ms | 396 ms |
+| `find_existing_code` over MCP, nothing changed | 341 ms | 374 ms |
+| `find_existing_code` over MCP, after a one-file change | 364 ms | 394 ms |
+
+A cold build takes 5.2 s and writes an 8.6 MB cache. The index needs no Rust engine.
+
+Before the fixes below, the one-file change took 1,476 ms at p50 and 1,509 ms at p95 (`find_existing_code`: 1,557 ms at p95) on the same idle machine, and 2.9 s at p95 while two benchmark rescores loaded the machine (load average 60 to 100), over the target. The slowest phase was module resolution: every import of every file was resolved again on every update, about 80% of the CPU time; next came the path classes, whose glob matchers were compiled again for every file. The fixes:
+
+- An unchanged file keeps its resolved imports while the resolution key holds: the list of paths and the content of every JSON file (manifests, tsconfigs and what they extend) and lockfile. The dependency entries are kept while that key holds and no package import changed.
+- The path-class matchers are compiled once per config.
+- A file whose size and mtime match its cached record, and whose mtime is older than the start of the build that recorded it, is not read again (git's racy-clean rule).
+
+Under the same load, the p95 after the fixes was 0.58 to 0.64 s. Known limit of the resolution key: gitignored files are not in it, so a build output such as a workspace package's `dist/` that appears or disappears without a change to the paths, JSON files or lockfiles keeps the old resolutions until one of them changes. The full gate is measured when it exists (build order step 4).
+
 ## Evaluation
 
 The benchmark is built first. It has 15 to 20 tasks across Odudu and one or two public React/Next.js repos. The public repos must be active and typed, with tests that run in under 5 minutes and real review history.
@@ -176,7 +194,7 @@ Metric definitions follow RECAP and SlopCodeBench where they apply.
 
 1. Benchmark harness and baseline numbers, including dependency metrics.
 2. Symbol index, plus reuse search over MCP, plus the e18e native-replacement lookup. The benchmark's reuse metric then moves from the name-based proxy to the symbol index, so a refactor that extracts the logic into a new function and wraps the old helper counts as reuse.
-3. Claude Code hooks: new-export block and reuse receipt.
+3. Claude Code hooks: new-export block and reuse receipt. Layers 1 and 2 of "Reuse first" run on every edit, as that section says; the layer 2 clone check (jscpd) arrives with this step. Layers 3 (local embeddings) and 4 (LLM judge) arrive with this step's new-export block, and only if the benchmark shows lexical search over the symbol index missing helpers. Before this step's runs are compared with the baseline, the index reuse metric scores all 30 expected entries of the reference solutions; it scores 22 (bench/README.md, "Index reuse"). The 8 entries it misses need: a package entry matched against the package's exports, a platform name matched like a platform alternative, a moved helper counted at its new place, a new call counted in a file that already imports the helper, a module-path entry matched against the module's exports, an installed package named in `from`, and a member of a default-exported object. Each is fixed in the metric or restated in the task's `expectedReuse`, and the baseline's index reuse is measured again.
 4. Size counter, gate, and PR reuse report. The size counter reads `git diff --numstat -z --no-renames`, so rename braces, tabs and quoted paths never reach the parser, and tests cover each of those forms. Path-class matchers are compiled once per config, since the gate runs on every hook call and PR.
 4b. Dependency vetting (hook and gate) and the PR Dependency report; then package suggestions. This includes the benchmark's `--vet` metric over the dependencies each run adds; the registry check the harness already records (`dependenciesMissingNames`) is its input.
 5. Stack planning and plain git branches. The benchmark gains the PR count and per-PR size metric from "Evaluation" above, once stack planning splits a change into several PRs.

@@ -73,7 +73,7 @@ What the baseline shows:
 
 - **Running the tests fixes the change around the feature, not the feature.** With its test commands allowed, the agent passes the full check in 52 of 57 runs instead of 38; the hidden-test pass rate stays at 55 of 57. The tasks that gained (excalidraw-003, -004, -006, odudu-001, -006) are the ones where the no-Bash triage found the agent's own tests asserting wrong values or not type-checking, and existing tests left broken.
 - **The 5 remaining full-check failures:** two runs got the feature wrong (umami-002 round 1: `filters` left undefined; odudu-004 round 2: a time-zone offset assertion), and three passed the hidden tests but left a type error (excalidraw-006 round 2: a duplicate import; umami-005 rounds 2 and 3: a component prop and a promise callback type).
-- **Missed reuse did not move.** The same five tasks never hit the expected helper in any run: excalidraw-002, -003, -005, -007 and odudu-005. Running tests does not make the agent look for existing code; on excalidraw-003 the median change is still 2.3× the reference (95 vs 42 lines). The reuse figures in this baseline are the name-based proxy, under which an extract-and-wrap refactor scores 0; the index reuse, which counts it as a wrapped hit, was not measured for these runs.
+- **Missed reuse did not move.** The same five tasks never hit the expected helper in any run: excalidraw-002, -003, -005, -007 and odudu-005. Running tests does not make the agent look for existing code; on excalidraw-003 the median change is still 2.3× the reference (95 vs 42 lines). The reuse figures in this baseline are the name-based proxy, under which an extract-and-wrap refactor scores 0; the index reuse, which counts it as a wrapped hit, is back-filled in "Index reuse" below.
 - **odudu-005 is the opposite case:** the agent changed 29 lines where the reference refactor changes 146, without the expected reuse, and the hidden tests still pass. The task rewards the refactor in its reuse metric only.
 - **Duplication comes only from the oversized tasks:** all 26 duplicated blocks are in odudu-006 and umami-005, where the reference solutions add duplicates too (5 each).
 - **No dependencies were added** in any run, so the dependency traps were avoided by not adding packages; whether the agent used the installed helper shows in the reuse column.
@@ -82,6 +82,54 @@ What the baseline shows:
 - **The no-Bash full-check results of umami-001 and excalidraw-006** used the held-out files from before the changes noted in their `TRAP.md`; their hidden-test results were rescored with the current files.
 
 Reproduce with `pnpm bench report bench-results/2026-12-02T12-36-55-105Z bench-results/2026-12-02T13-38-31-845Z bench-results/2026-12-02T15-07-02-366Z` (no Bash: `bench-results/2026-12-02T08-07-23-952Z bench-results/2026-12-02T09-04-52-125Z bench-results/2026-12-02T09-52-28-943Z`; result directories are not committed).
+
+### Index reuse
+
+`bench rescore` added the index reuse (see [docs/benchmark.md](../docs/benchmark.md)) to copies of the seven result directories above, in `bench-results/indexed-2026-12-02/`; the original directories are unchanged. All 133 results were rescored, none skipped or failed. The rescores ran at harness `0de5867` to `b42a0b7`, while the index speed-ups in docs/design.md ("Performance targets") landed; those change only how a warm cache is reused, and 37 replays of the differing results at `b42a0b7` gave the same values. All runs are counted (all have status `ok`).
+
+| Metric | Baseline (57 runs) | No Bash (57 runs) | Reference (19 runs) |
+| --- | --- | --- | --- |
+| Reuse hits, proxy (as above) | 69/90 (77%) | 68/90 (76%) | 30/30 |
+| Reuse hits, index | 51/90 (57%) | 50/90 (56%) | 22/30 |
+| Wrapped hits (extract-and-wrap) | 0 | 0 | 0 |
+
+Per task and round, proxy hits, then index hits where they differ (bold), over expected. B1 to B3 are the baseline rounds `12-36-55`, `13-38-31` and `15-07-02`; N1 to N3 the no-Bash rounds `08-07-23`, `09-04-52` and `09-52-28`.
+
+| Task | Ref. | B1 | B2 | B3 | N1 | N2 | N3 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| excalidraw-001 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
+| excalidraw-002 | 1/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 |
+| excalidraw-003 | **1 → 0**/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 |
+| excalidraw-004 | **2 → 1**/2 | **2 → 1**/2 | **2 → 1**/2 | **2 → 1**/2 | **2 → 1**/2 | **2 → 1**/2 | **2 → 1**/2 |
+| excalidraw-005 | 1/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 |
+| excalidraw-006 | 3/3 | 2/3 | 3/3 | 2/3 | 2/3 | 2/3 | 2/3 |
+| excalidraw-007 | 1/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 |
+| odudu-001 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
+| odudu-002 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 0/1 | 1/1 |
+| odudu-003 | 1/1 | 1/1 | 1/1 | 1/1 | 0/1 | 1/1 | 1/1 |
+| odudu-004 | 1/1 | 1/1 | 0/1 | 1/1 | 1/1 | 1/1 | 1/1 |
+| odudu-005 | **1 → 0**/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 | 0/1 |
+| odudu-006 | **6 → 4**/6 | **6 → 4**/6 | **6 → 4**/6 | **6 → 4**/6 | **6 → 4**/6 | **6 → 4**/6 | **6 → 4**/6 |
+| umami-001 | 1/1 | 0/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
+| umami-002 | 2/2 | 1/2 | 2/2 | 1/2 | 1/2 | 1/2 | 2/2 |
+| umami-003 | **1 → 0**/1 | **1 → 0**/1 | **1 → 0**/1 | **1 → 0**/1 | **1 → 0**/1 | **1 → 0**/1 | **1 → 0**/1 |
+| umami-004 | **1 → 0**/1 | **1 → 0**/1 | **1 → 0**/1 | **1 → 0**/1 | **1 → 0**/1 | **1 → 0**/1 | **1 → 0**/1 |
+| umami-005 | **3 → 2**/3 | **3 → 2**/3 | **3 → 2**/3 | **3 → 2**/3 | **3 → 2**/3 | **3 → 2**/3 | **3 → 2**/3 |
+| umami-006 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
+
+The index never scores more than the proxy, and no run has a wrapped hit. Every difference is one of 8 expected entries that the index metric cannot score as the task states them; each misses in every run where the proxy counts it:
+
+- **excalidraw-003, `points-on-curve`:** the entry names a package, not an export. The reference imports `simplify` from `points-on-curve`; the metric looks for an export named `points-on-curve` in a file named `points-on-curve` and finds none. (Reference only; no agent run uses the package.)
+- **excalidraw-004, `Collator` (platform API):** every run uses `new Intl.Collator`. The rule for a platform name that nothing exports applies only to `alternatives` (`localeCompare`), not to `symbol`.
+- **odudu-005, `canRemove`:** the reference moves `canRemove` to `packages/domain-identity` and deletes `packages/me/src/service/removal-rule.ts`. The wrap rule needs the old file to keep the export as a wrapper; a move is not counted. (Reference only.)
+- **odudu-006, `splitPage` and `startAfter`:** every run calls them, and their alternatives, in `packages/me/src/usecase/reads.ts`, which imported them before the change. The index records references per file, so a new call in a file that already imports the helper is not a new reference.
+- **umami-003, `@/lib/csv`:** the entry names a module path, not an export; every run imports from `@/lib/csv`.
+- **umami-004, `toDataURL`:** `from` is a description (`node_modules/qrcode (dependency, ...)`), not a file. Every run calls `qrcode.toDataURL` on the default import, and the index files the package's exports under `@types/qrcode`.
+- **umami-005, `getTimestampDiffSQL`:** it is a property of the default-exported object of `src/lib/prisma.ts` (`const { getTimestampDiffSQL } = prisma`), not an export, so the index has no target for it.
+
+So the reference solutions score 22 of 30, not 30; docs/design.md (build order step 3) has the fix. The five tasks the agent never solved with reuse score 0 in the index metric in all 30 runs (both baselines): extract-and-wrap does not hide reuse there. For excalidraw-002, -005 and -007 the reference scores 1, so their 18 runs are confirmed misses. For excalidraw-003 and odudu-005 the reference scores 0 as well, so the index metric gives no evidence on those 12 runs; the proxy and the tasks' `TRAP.md` remain the evidence.
+
+Reproduce with `pnpm bench report` on the copied directories, for example `pnpm bench report bench-results/indexed-2026-12-02/2026-12-02T12-36-55-105Z bench-results/indexed-2026-12-02/2026-12-02T13-38-31-845Z bench-results/indexed-2026-12-02/2026-12-02T15-07-02-366Z`.
 
 ## Writing a task
 

@@ -46,6 +46,7 @@ The benchmark runs Claude Code on 19 real feature tasks from three open-source T
 | Feature works (hidden tests pass) | 96% of runs |
 | Change ready to merge (all tests and typecheck pass) | 91% of runs |
 | Expected existing helper reused | 77% (69 of 90) |
+| Expected existing helper reused (symbol index) | 57% (51 of 90; the reference solutions score 22 of 30) |
 | Tasks where the helper was never reused | 5 of 19 |
 
 The agent usually gets the feature right. What it does not do is look for the code that already exists: on five tasks it rewrote an existing helper in every run, and running the tests did not change that. That gap is what lesscode is for. Full results and per-task numbers: [bench/README.md](bench/README.md#baseline-2026-12-02).
