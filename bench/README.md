@@ -28,7 +28,7 @@ Each task folder holds a `TRAP.md` with the trap, the helper and the validation 
 
 ## Baseline (2026-12-02)
 
-Agent alone, before lesscode exists: Claude Code 2.1.321 on `claude-sonnet-5-5`, 19 tasks × 3 rounds = 57 runs, harness `3911528`. Hidden-test results were added by `bench rescore` at `60e788d` (marked `*` in the full report); the reference row is the `--reference` run of each task's `reference.patch`, rescored the same way. All 57 runs and all 19 reference runs ended with status `ok`, with no infra errors and no infra retries. Total spend $24.16; median cost per run $0.19; median tokens 373,779 (cache included).
+Agent alone, before lesscode exists: Claude Code 2.1.321 on `claude-sonnet-5-5`, 19 tasks × 3 rounds = 57 runs, harness `3a5a172`. Hidden-test results were added by `bench rescore` at `7014b1a` (marked `*` in the full report); the reference row is the `--reference` run of each task's `reference.patch`, rescored the same way. All 57 runs and all 19 reference runs ended with status `ok`, with no infra errors and no infra retries. Total spend $24.16; median cost per run $0.19; median tokens 373,779 (cache included).
 
 | Metric | Baseline (57 runs) | Reference (19 runs) |
 | --- | --- | --- |

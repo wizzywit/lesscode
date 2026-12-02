@@ -52,7 +52,7 @@ Setup is now `pnpm install --frozen-lockfile && DATABASE_URL=postgresql://localh
 
 The literal branch of `search-text.test.ts` accepted the raw search text for any SQL. It now accepts it only under rules 2 and 3 of "Held-out tests" above: a SQL-side `replace(...)` escape of `%` and `_`, or a literal case-insensitive comparison (`strpos`/`position` with the column side and the parameter case-folded, the parameter not inside a `like`/`ilike`). Before, a patch that passed the raw text to `ilike {{search}}` passed although `%` and `_` stayed wildcards (and "anywhere in the value" was lost), and so did a case-sensitive `strpos`. The `%...%` branch with every wildcard escaped is unchanged, so the three baseline patches (all `%${escapeLikeValue(search)}%` with `ilike`) are unaffected. The full-check results of the 3 baseline rounds used the old held-out file; hidden-test results are computed by `bench rescore` with the new one. A simulation of the final rule over twelve SQL shapes (`umami-001-sim.mjs` in the session scratchpad) accepted the six correct shapes and rejected the six wrong ones.
 
-### Validation of the tightened literal branch (2026-12-02, harness 54f68ab, `--reference`)
+### Validation of the tightened literal branch (2026-12-02, harness d6a6b92, `--reference`)
 
 | Solution | Status | Full check | Hidden tests |
 | --- | --- | --- | --- |
