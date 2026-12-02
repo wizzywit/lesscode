@@ -13,5 +13,6 @@
   ],
   "heldOut": [
     "packages/element/tests/noteLabelColor.test.ts"
-  ]
+  ],
+  "heldOutTest": "yarn vitest run packages/element/tests/noteLabelColor.test.ts"
 }

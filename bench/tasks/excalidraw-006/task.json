@@ -25,5 +25,6 @@
   "heldOut": [
     "packages/excalidraw/tests/data/flowchartText.test.ts",
     "packages/excalidraw/tests/flowchartCopy.test.tsx"
-  ]
+  ],
+  "heldOutTest": "yarn vitest run packages/excalidraw/tests/data/flowchartText.test.ts packages/excalidraw/tests/flowchartCopy.test.tsx"
 }

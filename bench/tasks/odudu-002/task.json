@@ -14,5 +14,6 @@
   "heldOut": [
     "apps/admin-console/src/pages/audit/services/auditExport.test.ts",
     "apps/admin-console/src/pages/audit/use-cases/useExportEvents.test.tsx"
-  ]
+  ],
+  "heldOutTest": "pnpm vitest run --project dom apps/admin-console/src/pages/audit/services/auditExport.test.ts apps/admin-console/src/pages/audit/use-cases/useExportEvents.test.tsx"
 }

@@ -13,5 +13,6 @@
   ],
   "heldOut": [
     "packages/protocol-admin/tests/credential-delete-guard.int.test.ts"
-  ]
+  ],
+  "heldOutTest": "pnpm vitest run --project integration packages/protocol-admin/tests/credential-delete-guard.int.test.ts"
 }

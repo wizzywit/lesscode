@@ -53,6 +53,23 @@ describe('loadTasks', () => {
     await expect(loadTasks(dir)).rejects.toThrow(new RegExp(`one.*${field}`))
   })
 
+  it('loads heldOutTest with its held-out files', async () => {
+    const dir = await withTask('one', { ...valid, id: 'one', heldOut: ['a.test.ts'], heldOutTest: 'vitest run a.test.ts' })
+    await mkdir(join(dir, 'one', 'held-out'))
+    await writeFile(join(dir, 'one', 'held-out', 'a.test.ts'), '')
+    expect((await loadTasks(dir))[0]?.heldOutTest).toBe('vitest run a.test.ts')
+  })
+
+  it('rejects heldOutTest without held-out files', async () => {
+    const dir = await withTask('one', { ...valid, id: 'one', heldOutTest: 'vitest run a.test.ts' })
+    await expect(loadTasks(dir)).rejects.toThrow(/one.*heldOutTest.*heldOut/)
+  })
+
+  it('rejects an empty heldOutTest', async () => {
+    const dir = await withTask('one', { ...valid, id: 'one', heldOutTest: '' })
+    await expect(loadTasks(dir)).rejects.toThrow(/one.*heldOutTest/)
+  })
+
   it('defaults timeoutMinutes to 30', async () => {
     const dir = await withTask('one', { ...valid, id: 'one' })
     expect((await loadTasks(dir))[0]?.timeoutMinutes).toBe(30)

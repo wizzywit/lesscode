@@ -20,5 +20,6 @@
   ],
   "heldOut": [
     "src/app/(main)/teams/[teamId]/TeamMembersTable.test.tsx"
-  ]
+  ],
+  "heldOutTest": "pnpm vitest run \"src/app/(main)/teams/[teamId]/TeamMembersTable.test.tsx\""
 }

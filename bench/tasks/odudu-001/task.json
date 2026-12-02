@@ -13,5 +13,6 @@
   ],
   "heldOut": [
     "apps/server/tests/me-credential-flags.int.test.ts"
-  ]
+  ],
+  "heldOutTest": "pnpm vitest run --project integration apps/server/tests/me-credential-flags.int.test.ts"
 }

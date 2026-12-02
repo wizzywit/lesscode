@@ -23,5 +23,6 @@
   ],
   "heldOut": [
     "packages/element/tests/frameOrder.test.ts"
-  ]
+  ],
+  "heldOutTest": "yarn vitest run packages/element/tests/frameOrder.test.ts"
 }

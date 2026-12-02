@@ -13,5 +13,6 @@
   ],
   "heldOut": [
     "packages/element/tests/strokePoints.test.ts"
-  ]
+  ],
+  "heldOutTest": "yarn vitest run packages/element/tests/strokePoints.test.ts"
 }

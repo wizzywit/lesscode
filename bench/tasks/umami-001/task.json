@@ -13,5 +13,6 @@
   ],
   "heldOut": [
     "src/queries/sql/sessions/search-text.test.ts"
-  ]
+  ],
+  "heldOutTest": "pnpm vitest run src/queries/sql/sessions/search-text.test.ts"
 }

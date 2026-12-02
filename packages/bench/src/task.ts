@@ -15,6 +15,11 @@ export interface BenchTask {
    * and again, over whatever the agent wrote there, for the final test run.
    */
   heldOut?: string[]
+  /**
+   * Runs only the held-out tests, with no typecheck and none of the agent's own or the repo's
+   * other tests. It tells whether the feature works, apart from whether the whole change is clean.
+   */
+  heldOutTest?: string
   /** The task's `held-out/` folder, which holds each heldOut file at its repo-relative path. Set with heldOut. */
   heldOutDir?: string
 }
@@ -76,6 +81,10 @@ function parseTask(folder: string, raw: unknown): BenchTask {
   }
   if (obj.setup !== undefined) task.setup = requireString(folder, obj, 'setup')
   if (obj.heldOut !== undefined) task.heldOut = parseHeldOut(folder, obj.heldOut)
+  if (obj.heldOutTest !== undefined) {
+    task.heldOutTest = requireString(folder, obj, 'heldOutTest')
+    if (!task.heldOut?.length) fail(folder, 'heldOutTest', 'needs a non-empty "heldOut"')
+  }
   return task
 }
 

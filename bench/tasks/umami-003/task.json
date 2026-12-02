@@ -14,5 +14,6 @@
   "heldOut": [
     "src/components/input/DownloadButton.test.tsx",
     "src/app/api/websites/[websiteId]/export/route.test.ts"
-  ]
+  ],
+  "heldOutTest": "pnpm vitest run src/components/input/DownloadButton.test.tsx \"src/app/api/websites/[websiteId]/export/route.test.ts\""
 }

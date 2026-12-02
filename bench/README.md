@@ -40,6 +40,7 @@ A task is a folder under `tasks/` whose name is the task id. It holds `task.json
 - `test` (required): a shell command; exit code 0 means pass. It runs once before the agent and once after.
 - `expectedReuse` (required, may be empty): entries `{ "symbol", "from", "alternatives"? }`. `symbol` is the helper's name, `from` the file that defines it, and `alternatives` other names that count as the same reuse (for example a wrapper around the helper). See the top of this file for how a hit is counted.
 - `heldOut` (optional): repo-relative paths of test files the agent never sees. Each file's content lives at `held-out/<path>` in the task folder. Paths use `/`, are relative, and have no `..`, `.` or `.git` segments.
+- `heldOutTest` (optional, needs `heldOut`): a shell command that runs only the held-out tests: no typecheck, no other test files. It runs after the final test run and tells whether the feature works apart from whether the whole change is clean, for example `pnpm vitest run <held-out files>`.
 - `timeoutMinutes` (optional, default 30): the agent's time limit.
 
 ### Fail-to-pass rule
@@ -68,7 +69,7 @@ Rules for held-out tests, because the agent works in the same workspace the base
    node packages/bench/src/cli.ts run --config bench.dry.json --task <id>
    ```
 
-   The result should have status `ok`, "Base tests pass" no and "Tests passed" no. This checks the clone, setup and test command, and that the held-out tests fail without the feature. It costs nothing, but it still clones the repository and runs setup.
+   The result should have status `ok`, "Base tests pass" no, and "Full check" and "Hidden tests" no. This checks the clone, setup and test command, and that the held-out tests fail without the feature. It costs nothing, but it still clones the repository and runs setup.
 
 3. Check that the tests pass once the feature is in: put the reference solution in the task folder as `reference.patch` (a `git diff` from the pinned commit) and run
 
@@ -76,4 +77,4 @@ Rules for held-out tests, because the agent works in the same workspace the base
    node packages/bench/src/cli.ts run --reference --task <id>
    ```
 
-   It applies the patch with `git apply` in place of the agent and costs no tokens. The result, in a run directory ending in `-reference`, should have status `ok` and "Tests passed" yes. Without `--task`, it checks every task; do this on the machine that will run the benchmark before spending tokens.
+   It applies the patch with `git apply` in place of the agent and costs no tokens. The result, in a run directory ending in `-reference`, should have status `ok`, and "Full check" and "Hidden tests" yes. Without `--task`, it checks every task; do this on the machine that will run the benchmark before spending tokens.

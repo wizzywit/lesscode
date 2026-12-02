@@ -13,5 +13,6 @@
   ],
   "heldOut": [
     "packages/excalidraw/components/Stats/countLabel.test.ts"
-  ]
+  ],
+  "heldOutTest": "yarn vitest run packages/excalidraw/components/Stats/countLabel.test.ts"
 }

@@ -15,6 +15,11 @@ export interface RunMetrics {
   /** The raw outcome of the test command after the agent, whatever the agent did. */
   testCommandPassed: boolean | null
   testsPassedAtBase: boolean | null
+  /**
+   * The agent finished without error and the task's held-out test command passed afterwards.
+   * Null when the task has no held-out test command or it gave no result.
+   */
+  heldOutPassed: boolean | null
   size: SizeCount | null
   netSourceLines: number | null
   duplicatedBlocksAdded: number | null

@@ -116,6 +116,7 @@ const nulls = {
   testsPassed: false,
   testCommandPassed: null,
   testsPassedAtBase: null,
+  heldOutPassed: null,
 }
 
 const fn = (name: string): string =>
@@ -477,6 +478,60 @@ describe('runBench', () => {
     expect(result.warnings).toEqual([])
     expect(result.metrics.size?.source).toEqual({ added: 1, deleted: 0 })
     expect(await readFile(join(dir, 't10.a.patch'), 'utf8')).not.toContain('check.sh')
+  })
+
+  it('runs the held-out test command on its own and records it apart from the full test command', async () => {
+    await writeHeldOutTask(
+      't10h',
+      { 'check.sh': 'echo hidden-run; test -f agent-out.ts\n' },
+      { test: 'sh check.sh && exit 1', heldOutTest: 'sh check.sh' },
+    )
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const dir = await runBench(config, { task: 't10h', variant: 'a' })
+    const result = await read(dir, 't10h.a.json')
+    expect(result.metrics.testCommandPassed).toBe(false)
+    expect(result.metrics.testsPassed).toBe(false)
+    expect(result.metrics.heldOutPassed).toBe(true)
+    expect(result.tests.heldOut).toEqual([{ exitCode: 0, timedOut: false, durationMs: expect.any(Number), infra: false }])
+    expect(await readFile(join(dir, 't10h.a.held-out-test.log'), 'utf8')).toContain('hidden-run')
+  })
+
+  it('records a failing held-out test command', async () => {
+    await writeHeldOutTask('t10i', { 'check.sh': 'test -f missing-feature\n' }, { test: 'true', heldOutTest: 'sh check.sh' })
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't10i', variant: 'a' }), 't10i.a.json')
+    expect(result.metrics.testsPassed).toBe(true)
+    expect(result.metrics.heldOutPassed).toBe(false)
+  })
+
+  it('does not count held-out tests as passed when the agent failed', async () => {
+    await writeHeldOutTask('t10j', { 'check.sh': 'true\n' }, { test: 'true', heldOutTest: 'sh check.sh' })
+    config.agent = { command: [process.execPath, FAKE, 'crash'] }
+    const result = await read(await runBench(config, { task: 't10j', variant: 'a' }), 't10j.a.json')
+    expect(result.status).toBe('agent-failed')
+    expect(result.metrics.heldOutPassed).toBe(false)
+    expect(result.tests.heldOut).toHaveLength(1)
+  })
+
+  it('records no held-out result when the held-out test run fails with an infrastructure error twice', async () => {
+    const ports = 'echo "Timed out after 60 seconds waiting for container ports to be bound" >&2; exit 1'
+    await writeHeldOutTask('t10l', { 'check.sh': 'true\n' }, { test: 'true', heldOutTest: ports })
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't10l', variant: 'a' }), 't10l.a.json')
+    expect(result.metrics.heldOutPassed).toBeNull()
+    expect(result.tests.heldOut).toHaveLength(2)
+    expect(result.infraRetries).toBe(1)
+    expect(result.warnings.join('\n')).toContain('held-out test run failed with a container or Docker error')
+  })
+
+  it('records null held-out results when the task has no held-out test command', async () => {
+    await writeHeldOutTask('t10k', { 'check.sh': 'test -f agent-out.ts\n' }, { test: 'sh check.sh' })
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const dir = await runBench(config, { task: 't10k', variant: 'a' })
+    const result = await read(dir, 't10k.a.json')
+    expect(result.metrics.heldOutPassed).toBeNull()
+    expect(result.tests.heldOut).toEqual([])
+    expect(await readdir(dir)).not.toContain('t10k.a.held-out-test.log')
   })
 
   it('hides held-out files from the agent and does not count what it writes there', async () => {

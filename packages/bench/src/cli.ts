@@ -4,12 +4,14 @@ import { basename, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { killAll, message } from './exec.ts'
 import { renderMultiRunReport, renderReport } from './report.ts'
-import { parseBenchConfig } from './config.ts'
+import { type BenchConfig, parseBenchConfig } from './config.ts'
+import { rescoreRun } from './rescore.ts'
 import { type RunResult, runBench } from './run.ts'
 
 const USAGE = `Usage:
   bench run [--task <id>] [--variant <name>] [--config <path>] [--reference]
-  bench report <runDir> [<runDir>...] [--out <file>]`
+  bench report <runDir> [<runDir>...] [--out <file>]
+  bench rescore <runDir> [<runDir>...] [--config <path>]`
 
 async function readResults(runDir: string): Promise<RunResult[]> {
   const files = (await readdir(runDir)).filter((f) => f.endsWith('.json')).sort()
@@ -34,6 +36,29 @@ async function multiRunReport(dirs: string[]): Promise<string> {
   )
 }
 
+async function readConfig(path: string): Promise<BenchConfig> {
+  let raw: unknown
+  try {
+    raw = JSON.parse(await readFile(path, 'utf8'))
+  } catch (err) {
+    throw new Error(`${path}: ${message(err)}`)
+  }
+  return parseBenchConfig(raw, path)
+}
+
+/** Adds the held-out test result to each run's results; fails when any result could not be rescored. */
+async function rescore(config: BenchConfig, dirs: string[]): Promise<number> {
+  let failed = 0
+  for (const dir of dirs) {
+    const { rescored, skipped, failed: errors } = await rescoreRun(config, dir)
+    failed += errors.length
+    console.log(`${basename(dir)}: ${rescored.length} rescored, ${skipped.length} skipped, ${errors.length} failed`)
+    for (const line of skipped) console.log(`  skipped ${line}`)
+    for (const line of errors) console.log(`  failed ${line}`)
+  }
+  return failed ? 1 : 0
+}
+
 async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -49,16 +74,11 @@ async function main(argv: string[]): Promise<number> {
   const [command, ...runDirs] = positionals
 
   if (command === 'run') {
-    let raw: unknown
-    try {
-      raw = JSON.parse(await readFile(values.config, 'utf8'))
-    } catch (err) {
-      throw new Error(`${values.config}: ${message(err)}`)
-    }
-    const config = parseBenchConfig(raw, values.config)
+    const config = await readConfig(values.config)
     console.log(await runBench(config, { task: values.task, variant: values.variant, reference: values.reference }))
     return 0
   }
+  if (command === 'rescore' && runDirs.length) return rescore(await readConfig(values.config), runDirs)
   if (command === 'report' && runDirs.length) {
     const report =
       runDirs.length === 1

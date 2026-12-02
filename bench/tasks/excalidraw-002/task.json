@@ -16,5 +16,6 @@
   ],
   "heldOut": [
     "packages/element/tests/shapeArea.test.ts"
-  ]
+  ],
+  "heldOutTest": "yarn vitest run packages/element/tests/shapeArea.test.ts"
 }

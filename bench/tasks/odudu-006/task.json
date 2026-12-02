@@ -47,5 +47,6 @@
     "apps/server/tests/me-sign-in-history.int.test.ts",
     "packages/protocol-admin/tests/subject-history.int.test.ts",
     "apps/admin-console/src/pages/subjects/ui/SubjectRecordPage/SubjectHistory.test.tsx"
-  ]
+  ],
+  "heldOutTest": "pnpm vitest run --project integration apps/server/tests/me-sign-in-history.int.test.ts packages/protocol-admin/tests/subject-history.int.test.ts && pnpm vitest run --project dom apps/admin-console/src/pages/subjects/ui/SubjectRecordPage/SubjectHistory.test.tsx"
 }

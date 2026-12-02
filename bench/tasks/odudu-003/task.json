@@ -16,5 +16,6 @@
   ],
   "heldOut": [
     "packages/protocol-oidc/tests/approval-agent-name.int.test.ts"
-  ]
+  ],
+  "heldOutTest": "pnpm vitest run --project integration packages/protocol-oidc/tests/approval-agent-name.int.test.ts"
 }

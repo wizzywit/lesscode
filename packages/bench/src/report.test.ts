@@ -9,6 +9,8 @@ function result(over: {
   variant?: string
   status?: RunStatus
   passed?: boolean
+  /** The held-out test result; null when there is none. */
+  hidden?: boolean | null
   base?: boolean | null
   added?: number
   deleted?: number
@@ -68,6 +70,7 @@ function result(over: {
       testsPassed: over.passed ?? true,
       testCommandPassed: over.passed ?? true,
       testsPassedAtBase: over.base === undefined ? false : over.base,
+      heldOutPassed: over.hidden ?? null,
       size: measured
         ? { source: line(added, deleted), test: line(4, 0), docs: line(over.docsAdded ?? 0, 0), excluded: line(0, 0), pureDeletion: false }
         : null,
@@ -95,10 +98,39 @@ const failed = (over: Parameters<typeof result>[0] = {}): RunResult =>
   result({ status: 'agent-failed', passed: false, exitCode: 1, ...over })
 
 describe('renderReport', () => {
+  it('shows the full check and the hidden tests apart per row', () => {
+    const md = renderReport([result({ task: 'a', passed: false, hidden: true }), result({ task: 'b' })])
+    expect(md).toContain('| Task | Variant | Status | Full check | Hidden tests | Base tests pass |')
+    expect(md).toContain('| a | baseline | ok | no | yes | no |')
+    expect(md).toContain('| b | baseline | ok | yes | n/a | no |')
+  })
+
+  it('shows the hidden-test pass rate over the runs that have a hidden-test result', () => {
+    const md = renderReport([
+      result({ task: 'a', passed: false, hidden: true }),
+      result({ task: 'b', passed: false, hidden: false }),
+      result({ task: 'c', passed: true, hidden: true }),
+      result({ task: 'd', passed: true }),
+    ])
+    expect(md).toMatch(/\| Full-check pass rate \| 50% \|/)
+    expect(md).toMatch(/\| Hidden-test pass rate \| 67% \(1 excluded\) \|/)
+    expect(md).toContain('Hidden-test pass rate: the held-out tests alone')
+  })
+
+  it('counts a run as passing when its hidden tests pass, whatever the full check says', () => {
+    const md = renderReport([
+      result({ task: 'a', passed: false, hidden: true, added: 10 }),
+      result({ task: 'b', passed: true, hidden: false, added: 100 }),
+      result({ task: 'c', passed: true, added: 30 }),
+    ])
+    expect(md).toContain('| Runs counted | 3 | 2 |')
+    expect(md).toContain('| Median source lines changed | 30 | 20 (1 excluded) |')
+  })
+
   it('shows the per-variant pass rate over all runs with a footnote', () => {
     const md = renderReport([result({ task: 'a', passed: true }), failed({ task: 'b' })])
-    expect(md).toMatch(/Pass rate \| 50% \|/)
-    expect(md).toContain('Pass rate counts every run')
+    expect(md).toMatch(/Full-check pass rate \| 50% \|/)
+    expect(md).toContain('Pass rates count every run')
   })
 
   it('excludes infra-error runs from the pass rate, medians and sums and shows them as excluded', () => {
@@ -107,11 +139,11 @@ describe('renderReport', () => {
       result({ task: 'b', passed: false, added: 30 }),
       result({ task: 'c', status: 'infra-error', passed: false, added: 500, infraRetries: 1 }),
     ])
-    expect(md).toMatch(/Pass rate \| 50% \(1 excluded\) \|/)
+    expect(md).toMatch(/Full-check pass rate \| 50% \(1 excluded\) \|/)
     expect(md).toMatch(/Median source lines changed \| 20 \(1 excluded\) \|/)
     expect(md).toContain('| c | baseline | infra-error (excluded) | no |')
     expect(md).toMatch(/Runs \| 3 \(1 not ok\) \|/)
-    expect(md).toContain('Pass rate counts every run in which the agent ran, except infra-error and agent-infra-error runs')
+    expect(md).toContain('Pass rates count every run in which the agent ran, except infra-error and agent-infra-error runs')
   })
 
   it('excludes runs in which the agent never ran and agent-infra-error runs from the pass rate', () => {
@@ -127,7 +159,7 @@ describe('renderReport', () => {
       result({ task: 'g', status: 'measure-error', passed: false }),
       old as RunResult,
     ])
-    expect(md).toMatch(/Pass rate \| 33% \(5 excluded\) \|/)
+    expect(md).toMatch(/Full-check pass rate \| 33% \(5 excluded\) \|/)
     expect(md).toContain('| c | baseline | setup-failed (excluded) |')
     expect(md).toContain('| e | baseline | measure-error (excluded) |')
     expect(md).toContain('| f | baseline | agent-infra-error (excluded) |')
@@ -148,7 +180,7 @@ describe('renderReport', () => {
     expect(md).toContain('| Duplicated blocks added | 8 (1 excluded) | 3 (2 excluded) |')
     expect(md).toContain('| Dependencies added | 5 (1 excluded) | 1 (2 excluded) |')
     expect(md).toContain('| Reuse hits | 3/6 (1 excluded) | 3/4 (2 excluded) |')
-    expect(md).toContain('Passing runs: the ok runs whose tests passed.')
+    expect(md).toContain('Passing runs: the ok runs whose hidden tests passed (the full check, for runs without a held-out result).')
   })
 
   it('sums the known cost of every run per variant and overall', () => {
@@ -172,7 +204,7 @@ describe('renderReport', () => {
 
   it('shows n/a as pass rate when every run is an infra-error', () => {
     const md = renderReport([result({ status: 'infra-error', passed: false })])
-    expect(md).toMatch(/Pass rate \| n\/a \(1 excluded\) \|/)
+    expect(md).toMatch(/Full-check pass rate \| n\/a \(1 excluded\) \|/)
   })
 
   it('has a row per task and variant with status, reuse and cost', () => {
@@ -226,8 +258,8 @@ describe('renderReport', () => {
 
   it('marks tasks whose tests already pass at base', () => {
     const md = renderReport([result({ task: 'a', base: true }), result({ task: 'b', base: null })])
-    expect(md).toMatch(/\| a \| baseline \| ok \| yes \| yes \|/)
-    expect(md).toMatch(/\| b \| baseline \| ok \| yes \| n\/a \|/)
+    expect(md).toMatch(/\| a \| baseline \| ok \| yes \| n\/a \| yes \|/)
+    expect(md).toMatch(/\| b \| baseline \| ok \| yes \| n\/a \| n\/a \|/)
     expect(md).toMatch(/Tests already passing at base \| 1 \|/)
   })
 
@@ -289,7 +321,7 @@ describe('renderReport', () => {
 
   it('shows n/a for a run that was not measured', () => {
     const md = renderReport([result({ task: 'a', status: 'workspace-failed', passed: false, measured: false, dup: null, deps: null, covered: null, missing: null, hits: null })])
-    expect(md).toMatch(/\| a \| baseline \| workspace-failed \(excluded\) \| no \| no \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a\/2 \|/)
+    expect(md).toMatch(/\| a \| baseline \| workspace-failed \(excluded\) \| no \| n\/a \| no \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a\/2 \|/)
     expect(md).toMatch(/Median net source lines \| n\/a \(1 excluded\) \|/)
   })
 
@@ -366,6 +398,15 @@ describe('renderMultiRunReport', () => {
     expect(md).toContain('| r3 | a | baseline | agent-failed (exit 1) |')
   })
 
+  it('shows the full-check and hidden-test pass rates per task across runs', () => {
+    const md = renderMultiRunReport([
+      { run: 'r1', results: [result({ task: 'a', passed: false, hidden: true })] },
+      { run: 'r2', results: [result({ task: 'a', passed: true, hidden: true })] },
+    ])
+    expect(md).toContain('| Task | Variant | Runs | Full-check pass rate | Hidden-test pass rate | Infra-error runs | Passing runs |')
+    expect(md).toContain('| a | baseline | 2 | 50% | 100% | 0 | 2 |')
+  })
+
   it('summarizes each task and variant across runs, with medians over passing runs', () => {
     const md = renderMultiRunReport([
       ...runs,
@@ -373,10 +414,10 @@ describe('renderMultiRunReport', () => {
     ])
     expect(md).toContain('## Per task, across runs')
     expect(md).toContain(
-      '| Task | Variant | Runs | Pass rate | Infra-error runs | Passing runs | Median source changed | Median duplicates | Reuse hit rate | Median cost |',
+      '| Task | Variant | Runs | Full-check pass rate | Hidden-test pass rate | Infra-error runs | Passing runs | Median source changed | Median duplicates | Reuse hit rate | Median cost |',
     )
-    expect(md).toContain('| a | baseline | 4 | 50% | 0 | 2 | 15 (2 excluded) | 2 (2 excluded) | 3/4 (75%) (2 excluded) | $0.30 (2 excluded) |')
-    expect(md).toContain('| b | baseline | 2 | 50% | 0 | 1 |')
+    expect(md).toContain('| a | baseline | 4 | 50% | n/a (4 excluded) | 0 | 2 | 15 (2 excluded) | 2 (2 excluded) | 3/4 (75%) (2 excluded) | $0.30 (2 excluded) |')
+    expect(md).toContain('| b | baseline | 2 | 50% | n/a (2 excluded) | 0 | 1 |')
     expect(md).toContain('Per task, the medians use passing runs only')
   })
 
@@ -400,7 +441,7 @@ describe('renderMultiRunReport', () => {
         ],
       },
     ])
-    expect(md).toContain('| a | baseline | 3 | 100% (2 excluded) | 2 | 1 |')
+    expect(md).toContain('| a | baseline | 3 | 100% (2 excluded) | n/a (3 excluded) | 2 | 1 |')
   })
 
   it('counts infra-error runs and infra retries per variant and per task', () => {
@@ -416,13 +457,13 @@ describe('renderMultiRunReport', () => {
     ])
     expect(md).toMatch(/Infra-error runs \| 1 \|/)
     expect(md).toMatch(/Infra retries \| 3 \|/)
-    expect(md).toContain('| Task | Variant | Runs | Pass rate | Infra-error runs |')
-    expect(md).toContain('| a | baseline | 3 | 100% (1 excluded) | 1 | 2 |')
+    expect(md).toContain('| Task | Variant | Runs | Full-check pass rate | Hidden-test pass rate | Infra-error runs |')
+    expect(md).toContain('| a | baseline | 3 | 100% (1 excluded) | n/a (3 excluded) | 1 | 2 |')
   })
 
   it('computes the totals per variant over all runs', () => {
     const md = renderMultiRunReport(runs)
     expect(md).toMatch(/Runs \| 5 \(2 not ok\) \|/)
-    expect(md).toMatch(/Pass rate \| 60% \|/)
+    expect(md).toMatch(/Full-check pass rate \| 60% \|/)
   })
 })

@@ -31,6 +31,7 @@ const result = (taskId: string): RunResult => ({
     testsPassed: true,
     testCommandPassed: true,
     testsPassedAtBase: false,
+    heldOutPassed: null,
     size: null,
     netSourceLines: null,
     duplicatedBlocksAdded: null,
@@ -142,5 +143,21 @@ describe('bench report', () => {
     expect(out).toContain('| one/r1 | a | baseline | ok |')
     expect(out).toContain('| two/r1 | a | baseline | ok |')
     expect(out).toContain('| r3 | a | baseline | ok |')
+  })
+
+  it('rescores the given run directories and lists what it skipped', async () => {
+    const dir = await runDir('r1', ['a'])
+    await mkdir(join(base, 'tasks', 'a'), { recursive: true })
+    await writeFile(
+      join(base, 'tasks', 'a', 'task.json'),
+      JSON.stringify({ id: 'a', repo: '/r', commit: '0123456789abcdef0123456789abcdef01234567', prompt: 'p', test: 't', expectedReuse: [] }),
+    )
+    await writeFile(
+      join(base, 'bench.config.json'),
+      JSON.stringify({ tasksDir: 'tasks', resultsDir: 'results', agent: { command: ['claude'] }, variants: [{ name: 'baseline' }] }),
+    )
+    const out = await cli('rescore', dir)
+    expect(out).toContain('r1: 0 rescored, 1 skipped, 0 failed')
+    expect(out).toContain('skipped a.baseline: the task has no heldOutTest')
   })
 })

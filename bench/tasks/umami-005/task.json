@@ -23,5 +23,6 @@
     "src/lib/visit-duration.test.ts",
     "src/queries/sql/sessions/visit-lengths.test.ts",
     "src/app/api/websites/[websiteId]/sessions/durations/route.test.ts"
-  ]
+  ],
+  "heldOutTest": "pnpm vitest run src/lib/visit-duration.test.ts src/queries/sql/sessions/visit-lengths.test.ts \"src/app/api/websites/[websiteId]/sessions/durations/route.test.ts\""
 }

@@ -64,12 +64,17 @@ export interface RunResult {
   heldOutApplied: number
   /** Test runs repeated because they failed with an infrastructure error. */
   infraRetries: number
-  /** Every test command run before and after the agent, retries included. */
-  tests: { base: TestRecord[]; final: TestRecord[] }
+  /**
+   * Every test command run before and after the agent, retries included. `heldOut`: the task's
+   * held-out test command alone; absent in results written before it existed.
+   */
+  tests: { base: TestRecord[]; final: TestRecord[]; heldOut?: TestRecord[] }
   /** Changes that can hide work from the metrics or change what the tests check. */
   warnings: string[]
   /** Errors from the harness itself: workspace, setup and measurement failures. */
   errors: string[]
+  /** Set when the held-out result was added later by replaying the saved patch (`bench rescore`). */
+  rescore?: { at: string; harnessCommit: string | null }
 }
 
 const TEST_CACHES = ['node_modules/.vite/vitest', 'node_modules/.vitest', 'node_modules/.cache/jest', '.jest-cache']
@@ -109,6 +114,7 @@ const emptyMetrics = (task: BenchTask): RunMetrics => ({
   testsPassed: false,
   testCommandPassed: null,
   testsPassedAtBase: null,
+  heldOutPassed: null,
   size: null,
   netSourceLines: null,
   duplicatedBlocksAdded: null,
@@ -160,7 +166,7 @@ async function runTestsRetrying(cmd: string, cwd: string): Promise<CheckedTests>
 const LOG_LIMIT_BYTES = 1024 * 1024
 
 /** Writes a test log, keeping its last megabyte when it is longer. */
-async function writeTestLog(runDir: string, result: RunResult, phase: 'base' | 'final', log: string): Promise<void> {
+async function writeTestLog(runDir: string, result: RunResult, phase: 'base' | 'final' | 'held-out', log: string): Promise<void> {
   let bytes = Buffer.from(log, 'utf8')
   if (bytes.length > LOG_LIMIT_BYTES) {
     const note = Buffer.from(`[log truncated: first ${bytes.length - LOG_LIMIT_BYTES} bytes and this line dropped]\n`)
@@ -169,7 +175,25 @@ async function writeTestLog(runDir: string, result: RunResult, phase: 'base' | '
   await writeFile(`${resultStem(runDir, result)}.${phase}-test.log`, bytes)
 }
 
-async function runSetup(cmd: string, cwd: string): Promise<void> {
+/**
+ * Runs the task's held-out test command, when it has one, and records whether the held-out tests
+ * alone pass: the feature works, whatever the full test command says about the rest of the change.
+ */
+export async function runHeldOutTests(task: BenchTask, dir: string, runDir: string, result: RunResult): Promise<void> {
+  if (!task.heldOutTest) return
+  const hidden = await runTestsRetrying(task.heldOutTest, dir)
+  result.infraRetries += hidden.retries
+  result.tests.heldOut = hidden.records
+  await writeTestLog(runDir, result, 'held-out', hidden.log)
+  if (hidden.infraError) {
+    result.metrics.heldOutPassed = null
+    result.warnings.push('the held-out test run failed with a container or Docker error twice: no held-out result')
+    return
+  }
+  result.metrics.heldOutPassed = !agentFailed(result.agent) && hidden.passed
+}
+
+export async function runSetup(cmd: string, cwd: string): Promise<void> {
   const result = await sh(cmd, cwd, SETUP_TIMEOUT_MS)
   if (!succeeded(result)) throw new Error(failure(`setup "${cmd}"`, result))
 }
@@ -180,7 +204,7 @@ async function agentVersion(command: string[]): Promise<string | null> {
 }
 
 /** The commit of the parsimony checkout this harness runs from. */
-async function harnessCommit(): Promise<string | null> {
+export async function harnessCommit(): Promise<string | null> {
   try {
     return (await git(fileURLToPath(new URL('.', import.meta.url)), ['rev-parse', 'HEAD'])).trim() || null
   } catch {
@@ -263,7 +287,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     metrics: emptyMetrics(task),
     heldOutApplied: 0,
     infraRetries: 0,
-    tests: { base: [], final: [] },
+    tests: { base: [], final: [], heldOut: [] },
     warnings: [],
     errors: [],
   }
@@ -379,6 +403,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
       infraError = false
       result.warnings.push("infra pattern found in the agent's patch; treated as a test failure")
     }
+    await runHeldOutTests(task, dir, ctx.runDir, result)
   }
 
   if (isAgentInfraError(result.agent)) result.status = 'agent-infra-error'

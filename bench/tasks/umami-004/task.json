@@ -17,5 +17,6 @@
   ],
   "heldOut": [
     "src/app/(main)/links/[linkId]/LinkQrCode.test.tsx"
-  ]
+  ],
+  "heldOutTest": "pnpm vitest run \"src/app/(main)/links/[linkId]/LinkQrCode.test.tsx\""
 }

@@ -13,5 +13,6 @@
   ],
   "heldOut": [
     "packages/excalidraw/data/libraryExportName.test.ts"
-  ]
+  ],
+  "heldOutTest": "yarn vitest run packages/excalidraw/data/libraryExportName.test.ts"
 }

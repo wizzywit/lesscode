@@ -67,6 +67,7 @@ function resultCells(r: RunResult): string[] {
     r.variant,
     status(r),
     yesNo(m.testsPassed),
+    yesNo(m.heldOutPassed ?? null),
     yesNo(m.testsPassedAtBase),
     lines(m.size?.source),
     num(sourceChanged(r)),
@@ -84,10 +85,16 @@ function resultCells(r: RunResult): string[] {
   ]
 }
 
-/** Which runs a median or sum uses: every ok run, or the ok runs whose tests passed. */
+/**
+ * Whether the run solved the task: its held-out tests alone pass. Results without a held-out
+ * result fall back to the full test command.
+ */
+const passing = (r: RunResult): boolean => r.metrics.heldOutPassed ?? r.metrics.testsPassed
+
+/** Which runs a median or sum uses: every ok run, or the ok runs that solved the task. */
 type Scope = 'ok' | 'passing'
 
-const inScope = (r: RunResult, scope: Scope): boolean => r.status === 'ok' && (scope === 'ok' || r.metrics.testsPassed)
+const inScope = (r: RunResult, scope: Scope): boolean => r.status === 'ok' && (scope === 'ok' || passing(r))
 
 /** Values from the runs in scope; every other run counts as excluded. */
 function known(
@@ -122,12 +129,16 @@ function reuseOf(results: RunResult[], scope: Scope, withRate = false): string {
   return marked(counted.length ? `${hits}/${expected}${rate}` : NA, results.length - counted.length)
 }
 
-/** Share of the runs that say something about the agent that passed. */
-function passRate(results: RunResult[]): string {
-  const counted = results.filter(countsForPassRate)
-  const rate = counted.length
-    ? `${Math.round((counted.filter((r) => r.metrics.testsPassed).length / counted.length) * 100)}%`
-    : NA
+/** The full test command: held-out tests, existing tests, the agent's own tests and any typecheck. */
+const fullCheck = (r: RunResult): boolean | null => r.metrics.testsPassed
+
+/** The held-out tests alone; null when the run has no held-out result. */
+const hiddenTests = (r: RunResult): boolean | null => r.metrics.heldOutPassed ?? null
+
+/** Share of the runs that say something about the agent and have a result that passed. */
+function passRate(results: RunResult[], pick: (r: RunResult) => boolean | null): string {
+  const counted = results.filter((r) => countsForPassRate(r) && pick(r) !== null)
+  const rate = counted.length ? `${Math.round((counted.filter((r) => pick(r)).length / counted.length) * 100)}%` : NA
   return marked(rate, results.length - counted.length)
 }
 
@@ -166,7 +177,8 @@ function variantTotals(variant: string, results: RunResult[]): string {
     '',
     ...table(['Metric', 'Value'], [
       row(['Runs', notOk ? `${results.length} (${notOk} not ok)` : String(results.length)]),
-      row(['Pass rate', passRate(results)]),
+      row(['Full-check pass rate', passRate(results, fullCheck)]),
+      row(['Hidden-test pass rate', passRate(results, hiddenTests)]),
       row(['Infra-error runs', String(withStatus(results, 'infra-error'))]),
       row(['Agent-infra-error runs', String(withStatus(results, 'agent-infra-error'))]),
       row(['Infra retries', String(sum(results.map((r) => r.infraRetries ?? 0)))]),
@@ -185,7 +197,7 @@ function variantTotals(variant: string, results: RunResult[]): string {
 }
 
 const RESULT_HEADER = [
-  'Task', 'Variant', 'Status', 'Tests passed', 'Base tests pass', 'Source +/-', 'Source changed', 'Net source',
+  'Task', 'Variant', 'Status', 'Full check', 'Hidden tests', 'Base tests pass', 'Source +/-', 'Source changed', 'Net source',
   'Test lines', 'Docs +/-', 'Duplicates added', 'Deps +', 'Platform-covered', 'Reuse hits/expected', 'Tokens', 'Cost',
   'Wall time', 'Warnings',
 ]
@@ -223,11 +235,15 @@ function render(header: string[], rows: string[], results: RunResult[], warnings
     ...perTask,
     '## Totals per variant',
     '',
-    'Pass rate counts every run in which the agent ran, except infra-error and agent-infra-error runs (container, Docker or API failures). ' +
+    'Full-check pass rate: the task\'s whole test command passed (held-out tests, existing tests, the agent\'s own tests and any typecheck), ' +
+      'so the change is ready to merge. Hidden-test pass rate: the held-out tests alone passed, so the feature works; ' +
+      'runs without a held-out result are excluded from it.',
+    'Pass rates count every run in which the agent ran, except infra-error and agent-infra-error runs (container, Docker or API failures). ' +
       'Runs that stopped before the agent (workspace-failed, setup-failed, a measure-error or infra-error before the agent) are excluded too. ' +
       'Any other failed run is a failed attempt. "(excluded)" in the status column marks the runs left out.',
     'Medians and sums use only runs with status ok and a known value: "All ok runs" uses every such run; ' +
-      'Passing runs: the ok runs whose tests passed. "(k excluded)" counts the variant\'s other runs.',
+      'Passing runs: the ok runs whose hidden tests passed (the full check, for runs without a held-out result). ' +
+      '"(k excluded)" counts the variant\'s other runs.',
     'Total spend sums the known cost of every run, whatever its status; "(k unknown)" counts runs without a cost.',
     '',
     ...variants.map((v) => variantTotals(v, results.filter((r) => r.variant === v)) + '\n'),
@@ -253,7 +269,8 @@ function acrossRuns(results: RunResult[]): string[] {
         task,
         variant,
         String(runs.length),
-        passRate(runs),
+        passRate(runs, fullCheck),
+        passRate(runs, hiddenTests),
         String(withStatus(runs, 'infra-error') + withStatus(runs, 'agent-infra-error')),
         String(runs.filter((r) => inScope(r, 'passing')).length),
         medianOf(runs, sourceChanged, 'passing'),
@@ -264,13 +281,13 @@ function acrossRuns(results: RunResult[]): string[] {
     }
   }
   const header = [
-    'Task', 'Variant', 'Runs', 'Pass rate', 'Infra-error runs', 'Passing runs', 'Median source changed', 'Median duplicates',
+    'Task', 'Variant', 'Runs', 'Full-check pass rate', 'Hidden-test pass rate', 'Infra-error runs', 'Passing runs', 'Median source changed', 'Median duplicates',
     'Reuse hit rate', 'Median cost',
   ]
   return [
     '## Per task, across runs',
     '',
-    'Per task, the medians use passing runs only (ok runs whose tests passed); "(k excluded)" counts the other runs.',
+    'Per task, the medians use passing runs only (ok runs whose hidden tests passed); "(k excluded)" counts the other runs.',
     '',
     ...table(header, rows),
     '',

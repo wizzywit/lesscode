@@ -18,5 +18,6 @@
   "heldOut": [
     "src/queries/prisma/segment.test.ts",
     "src/app/api/websites/[websiteId]/segments/list-query.test.ts"
-  ]
+  ],
+  "heldOutTest": "pnpm vitest run src/queries/prisma/segment.test.ts \"src/app/api/websites/[websiteId]/segments/list-query.test.ts\""
 }
