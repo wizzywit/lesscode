@@ -78,7 +78,7 @@ pnpm bench report bench-results/<run-dir>
 | --- | --- | --- |
 | `pnpm bench run` | Runs every task (or `--task <id>`) with the agent and writes results to `bench-results/` | about $9–10 per round of 19 tasks |
 | `pnpm bench run --reference` | Applies each task's reference solution instead of the agent | free |
-| `pnpm bench rescore <run-dir>` | Adds the hidden-test result and the index reuse to older runs by replaying their saved patch | free (no tokens; reruns the task's setup, up to twice) |
+| `pnpm bench rescore <run-dir>` | Adds the hidden-test result and the index reuse to older runs by replaying their saved patch; `--recompute-index` recomputes the index reuse after its rules change | free (no tokens; reruns the task's setup, up to twice) |
 | `pnpm bench report <run-dir>…` | Markdown report per run, per task and per variant | free |
 
 The baseline cost $28.30 for 57 runs (median $0.19 per run). One large task, odudu-006, accounts for 40–48% of each round.
