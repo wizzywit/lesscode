@@ -207,6 +207,15 @@ describe('updateIndex dependencies', () => {
     expect(names(await updateIndex(root), 'points-on-curve')).toEqual(['fa', 'fb'])
   })
 
+  it('does not memoize a walk that was cut by an active ancestor', async () => {
+    const d = 'node_modules/points-on-curve'
+    put(`${d}/index.d.ts`, "export * from './a'\nexport { fa as q } from './m'\n")
+    put(`${d}/a.d.ts`, "export * from './b'\nexport declare const fa: number;\n")
+    put(`${d}/b.d.ts`, "export * from './a'\nexport declare const fb: number;\n")
+    put(`${d}/m.d.ts`, "export * from './b'\n")
+    expect(names(await updateIndex(root), 'points-on-curve')).toEqual(['fa', 'fb', 'q'])
+  })
+
   it('stops following re-exports after depth 5', async () => {
     put('node_modules/points-on-curve/index.d.ts', "export * from './n1'\n")
     for (let i = 1; i <= 6; i++) {

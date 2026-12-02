@@ -104,9 +104,14 @@ const namespaceSymbol = (name: string): ExportedSymbol => ({
 
 async function extractDependency(entries: string[], extract: typeof extractFile): Promise<ExportedSymbol[]> {
   const memo = new Map<string, ExportedSymbol[]>()
-  const active = new Set<string>()
+  const stack = new Map<string, number>()
+  let low = Infinity
   const walk = async (file: string, depth: number): Promise<ExportedSymbol[]> => {
-    if (active.has(file)) return []
+    const active = stack.get(file)
+    if (active !== undefined) {
+      low = Math.min(low, active)
+      return []
+    }
     const key = `${file}\0${depth}`
     const known = memo.get(key)
     if (known) return known
@@ -116,7 +121,10 @@ async function extractDependency(entries: string[], extract: typeof extractFile)
     } catch {
       return []
     }
-    active.add(file)
+    const position = stack.size
+    stack.set(file, position)
+    const outer = low
+    low = Infinity
     const record = extract(file, text)
     const out = [...record.exports]
     const have = new Set(out.map((s) => s.name))
@@ -144,8 +152,10 @@ async function extractDependency(entries: string[], extract: typeof extractFile)
         }
       }
     }
-    active.delete(file)
-    memo.set(key, out)
+    stack.delete(file)
+    // a result cut short by an ancestor still on the stack is incomplete: do not reuse it
+    if (low >= position) memo.set(key, out)
+    low = Math.min(outer, low >= position ? Infinity : low)
     return out
   }
   const merged = new Map<string, ExportedSymbol>()
