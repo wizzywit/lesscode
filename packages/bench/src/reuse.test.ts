@@ -237,6 +237,36 @@ describe('indexedReuse of a member of a default-exported object', () => {
   })
 })
 
+describe('indexedReuse of a new use in a file that already imports the helper', () => {
+  const USED = { ...BASE, 'src/app.ts': "import { polygonArea } from './index'\nexport const run = () => polygonArea([])\n" }
+
+  it('counts a new exported declaration that uses the helper', async () => {
+    const base = await indexOf(USED)
+    const final = await indexOf({ ...USED, 'src/app.ts': `${USED['src/app.ts']}export const area = (p: Point[]) => polygonArea(p)\n` })
+    expect(indexedReuse(base, final, ['src/app.ts'], expected, '')).toEqual({ hits: 1, wrapped: 0, moved: 0 })
+  })
+
+  it('counts a new declaration that is not exported', async () => {
+    const base = await indexOf(USED)
+    const final = await indexOf({ ...USED, 'src/app.ts': `${USED['src/app.ts']}function area(p: Point[]) { return polygonArea(p) }\n` })
+    expect(indexedReuse(base, final, ['src/app.ts'], expected, '')).toEqual({ hits: 1, wrapped: 0, moved: 0 })
+  })
+
+  it('does not count a file whose declarations use the helper as before', async () => {
+    const base = await indexOf(USED)
+    const final = await indexOf({ ...USED, 'src/app.ts': `${USED['src/app.ts']}export const two = 2\n` })
+    expect(indexedReuse(base, final, ['src/app.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
+  })
+
+  it('does not count a new use of another function of the same name', async () => {
+    const other = { ...BASE, 'src/other.ts': 'export function polygonArea(p: Point[]): number { return 2 }\n' }
+    const app = "import { polygonArea } from './other'\nexport const run = () => polygonArea([])\n"
+    const base = await indexOf({ ...other, 'src/app.ts': app })
+    const final = await indexOf({ ...other, 'src/app.ts': `${app}export const area = (p: Point[]) => polygonArea(p)\n` })
+    expect(indexedReuse(base, final, ['src/app.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
+  })
+})
+
 describe('indexedReuse of a moved helper', () => {
   const USED = { ...BASE, 'src/app.ts': "import { polygonArea } from './geo'\nexport const run = () => polygonArea([])\n" }
   const { 'src/geo.ts': _geo, ...WITHOUT_GEO } = USED

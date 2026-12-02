@@ -28,9 +28,9 @@ export function reuseInputs(patch: string): { changed: string[]; addedLines: str
 
 /**
  * Expected helpers the change newly imports or calls according to the symbol index: an export of
- * `from` (also a member of its default-exported object), a package or module imported under any
- * name, or a platform global path. A symbol entry
- * also counts, as wrapped, when the change turns the helper into a wrapper around a new export
+ * `from` (also a member of its default-exported object, or a new declaration using it in a file
+ * that already imported it), a package or module imported under any name, or a platform global
+ * path. A symbol entry also counts, as wrapped, when the change turns the helper into a wrapper around a new export
  * that another changed file uses (extract-and-wrap), and, as moved, when the change moves the
  * helper to another file that one of its importers now imports. Each entry counts once.
  */
@@ -88,27 +88,47 @@ export function indexedReuse(
       const target = record.resolved[i.specifier]
       return !!target && match(target)
     })
-  // `local.member` on a binding of the default export of `from`, also when imported through a re-export
-  const usesDefaultMember = (from: string, member: string) => {
-    const exporters = new Map<SymbolIndex, SymbolTarget[]>()
-    return (record: FileRecord, index: SymbolIndex): boolean => {
-      if (!record.memberUses.some((u) => u.endsWith(`.${member}`))) return false
-      const defaults = exporters.get(index) ?? exportersOf(index, { file: from, name: 'default' })
-      exporters.set(index, defaults)
-      return record.imports.some((i) => {
+  // the local names a file's imports bind to `t`, also through re-exports of it
+  const exporters = new Map<string, SymbolTarget[]>()
+  const boundTo = (index: SymbolIndex, t: SymbolTarget, record: FileRecord): string[] => {
+    const key = `${index === baseIndex ? 'base' : 'final'}\0${t.file}\0${t.name}`
+    const found = exporters.get(key) ?? exportersOf(index, t)
+    exporters.set(key, found)
+    return record.imports.flatMap((i) => {
       const target = record.resolved[i.specifier]
-        return i.names.some(
-          (n) => defaults.some((d) => d.file === target && d.name === n.imported) && record.memberUses.includes(`${n.local}.${member}`),
-        )
-      })
-    }
+      return i.names.filter((n) => found.some((d) => d.file === target && d.name === n.imported)).map((n) => n.local)
+    })
   }
+  // `local.member`, or `const { member } = local`, on a binding of the default export of `from`
+  const usesDefaultMember = (from: string, member: string) => (record: FileRecord, index: SymbolIndex): boolean =>
+    record.memberUses.some((u) => u.endsWith(`.${member}`)) &&
+    boundTo(index, { file: from, name: 'default' }, record).some((local) => record.memberUses.includes(`${local}.${member}`))
   const newlyUsed = (kind: ReuseKind, symbol: string, from: string): boolean => {
     if (kind === 'package') return newlyIn((r) => importsWhere(r, (t) => packageOf(t) === from))
     if (kind === 'module') return newlyIn((r) => importsWhere(r, (t) => t === from))
     if (kind === 'global') return newlyIn((r) => r.globalUses.includes(`${from}.${symbol}`))
     return newlyReferenced({ file: from, name: symbol }, changed) || newlyIn(usesDefaultMember(from, symbol))
   }
+
+  const declarations = (record: FileRecord): Map<string, string[]> =>
+    new Map([
+      ...record.exports.map((e): [string, string[]] => [e.localName ?? e.name, e.uses]),
+      ...record.locals.map((l): [string, string[]] => [l.name, l.uses]),
+    ])
+  // a changed file in which a declaration newly uses a local name that an import binds to `t`
+  const newDeclarationUse = (t: SymbolTarget): boolean =>
+    changed.some((f) => {
+      const after = finalIndex.files[f]
+      const before = baseIndex.files[f]
+      if (!after || !before) return false
+      const now = boundTo(finalIndex, t, after)
+      if (now.length === 0) return false
+      const was = boundTo(baseIndex, t, before)
+      const earlier = declarations(before)
+      return [...declarations(after)].some(
+        ([name, uses]) => uses.some((u) => now.includes(u)) && !(earlier.get(name) ?? []).some((u) => was.includes(u)),
+      )
+    })
 
   // the helper left `from` for an export of the same name and kind that one of its importers now imports
   const moved = (symbol: string, from: string): boolean => {
@@ -128,7 +148,8 @@ export function indexedReuse(
   let movedHits = 0
   for (const { symbol, from, kind = 'symbol', alternatives = [] } of expected) {
     const others = alternatives.flatMap((a) => findExports(finalIndex, a))
-    if (newlyUsed(kind, symbol, from) || others.some((t) => newlyReferenced(t, changed))) {
+    const targets = [...(kind === 'symbol' ? [{ file: from, name: symbol }] : []), ...others]
+    if (newlyUsed(kind, symbol, from) || others.some((t) => newlyReferenced(t, changed)) || targets.some(newDeclarationUse)) {
       hits += 1
     } else if (kind === 'symbol' && wraps(symbol, from)) {
       hits += 1
