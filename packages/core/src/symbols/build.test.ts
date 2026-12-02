@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultCacheFile, updateIndex } from './build.ts'
 import { extractFile } from './extract.ts'
 
@@ -261,5 +261,19 @@ describe('updateIndex dependencies', () => {
 
   it('skips dependencies when disabled', async () => {
     expect((await updateIndex(root, { dependencies: false })).dependencies).toEqual({})
+  })
+})
+
+describe('updateIndex concurrency', () => {
+  it('lets concurrent calls write the cache without colliding', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1)
+    try {
+      const all = await Promise.all(Array.from({ length: 6 }, () => updateIndex(root, { dependencies: false })))
+      for (const index of all) expect(Object.keys(index.files).sort()).toEqual(['src/a.ts', 'src/b.ts'])
+    } finally {
+      vi.restoreAllMocks()
+    }
+    const cache = JSON.parse(readFileSync(await defaultCacheFile(root), 'utf8'))
+    expect(cache.version).toBe(1)
   })
 })

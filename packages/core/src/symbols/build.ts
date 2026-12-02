@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import ts from 'typescript'
@@ -62,7 +62,7 @@ const loadCache = async (cacheFile: string, root: string): Promise<SymbolIndex |
 
 const writeAtomic = async (file: string, text: string): Promise<void> => {
   await mkdir(dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`
   await writeFile(tmp, text)
   try {
     await rename(tmp, file)

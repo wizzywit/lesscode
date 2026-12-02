@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { gitOutput, replacementsFor, SYMBOL_KINDS, searchSymbols, updateIndex } from '@lesscode/core'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -23,7 +23,8 @@ async function isInstalled(root: string, name: string): Promise<boolean> {
   return false
 }
 
-export function createServer(root: string): McpServer {
+export function createServer(rootArg: string): McpServer {
+  const root = resolve(rootArg)
   const server = new McpServer({ name: 'lesscode', version: '0.0.0' })
 
   server.registerTool(
@@ -34,7 +35,7 @@ export function createServer(root: string): McpServer {
       inputSchema: {
         query: z.string(),
         kind: z.enum(SYMBOL_KINDS).optional(),
-        limit: z.number().optional(),
+        limit: z.number().int().min(1).max(50).optional(),
       },
     },
     async ({ query, kind, limit }) => {

@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer } from './server.ts'
 
 let root = ''
@@ -89,5 +89,57 @@ describe('createServer', () => {
     expect(bad.isError).toBe(true)
     const hits = await call('find_existing_code', { query: 'polygon area' })
     expect(hits[0].name).toBe('polygonArea')
+  })
+
+  it('rejects out-of-range limits', async () => {
+    for (const limit of [0, -1, 1.5, 51]) {
+      const bad = await client.callTool({ name: 'find_existing_code', arguments: { query: 'polygon', limit } })
+      expect(bad.isError, `limit ${limit}`).toBe(true)
+    }
+    expect((await call('find_existing_code', { query: 'polygon', limit: 50 })).length).toBeGreaterThan(0)
+  })
+
+  it('answers concurrent searches and leaves a valid cache', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1)
+    try {
+      const results = await Promise.all(
+        Array.from({ length: 6 }, () => client.callTool({ name: 'find_existing_code', arguments: { query: 'polygon area' } })),
+      )
+      for (const r of results) expect(r.isError, text(r)).not.toBe(true)
+    } finally {
+      vi.restoreAllMocks()
+    }
+    const cache = JSON.parse(readFileSync(join(root, '.git', 'lesscode', 'symbols-v1.json'), 'utf8'))
+    expect(Object.keys(cache.files)).toContain('src/geo.ts')
+  })
+
+  it('resolves a relative root against the working directory', async () => {
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await createServer(relative(process.cwd(), root)).connect(a)
+    const rel = new Client({ name: 'rel', version: '0.0.0' })
+    await rel.connect(b)
+    const r = await rel.callTool({ name: 'find_existing_code', arguments: { query: 'polygon area' } })
+    expect(r.isError).not.toBe(true)
+    const cache = JSON.parse(readFileSync(join(root, '.git', 'lesscode', 'symbols-v1.json'), 'utf8'))
+    expect(cache.root).toBe(root)
+    await rel.close()
+  })
+})
+
+describe('createServer outside a git repository', () => {
+  it('returns tool errors and keeps answering', async () => {
+    const plain = mkdtempSync(join(tmpdir(), 'lesscode-mcp-plain-'))
+    try {
+      const [a, b] = InMemoryTransport.createLinkedPair()
+      await createServer(plain).connect(a)
+      const c = new Client({ name: 'plain', version: '0.0.0' })
+      await c.connect(b)
+      expect((await c.callTool({ name: 'find_existing_code', arguments: { query: 'x' } })).isError).toBe(true)
+      expect((await c.callTool({ name: 'check_npm_package', arguments: { name: 'react' } })).isError).toBe(true)
+      expect((await c.listTools()).tools).toHaveLength(2)
+      await c.close()
+    } finally {
+      rmSync(plain, { recursive: true, force: true })
+    }
   })
 })
