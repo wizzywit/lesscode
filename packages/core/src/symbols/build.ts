@@ -61,27 +61,60 @@ const listFiles = async (root: string): Promise<string[]> => {
 /** Manifests, lockfiles and JSON configs (tsconfig and what it extends): resolution depends on their content. */
 const RESOLUTION_INPUT = /(?:\.json|(?:^|\/)(?:pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?))$/
 
-const resolutionKeyOf = async (root: string, paths: string[]): Promise<string> => {
-  const hash = createHash('sha256')
-  for (const path of paths) {
-    hash.update(`${path}\0`)
-    if (!RESOLUTION_INPUT.test(path)) continue
-    try {
-      hash.update(await readFile(join(root, path)))
-    } catch {
-      hash.update('unreadable')
-    }
-    hash.update('\0')
+/** Files a package manager rewrites on every install (pnpm, npm, yarn 1, yarn berry). */
+const INSTALL_STATE = ['.modules.yaml', '.package-lock.json', '.yarn-integrity', '.yarn-state.yml']
+
+const statKey = async (file: string): Promise<string> => {
+  try {
+    const { size, mtimeMs } = await stat(file)
+    return `${size}:${mtimeMs}`
+  } catch {
+    return 'none'
   }
+}
+
+/** A JSON file or lockfile by content; one over 1 MB, which is data rather than config, by size and mtime. */
+const contentKey = async (file: string): Promise<string> => {
+  try {
+    const { size, mtimeMs } = await stat(file)
+    if (size > MAX_BYTES) return `large:${size}:${mtimeMs}`
+    return createHash('sha256').update(await readFile(file)).digest('hex')
+  } catch {
+    return 'unreadable'
+  }
+}
+
+/**
+ * Fingerprint of what module resolution reads besides source files: the listed paths, the content
+ * of JSON files and lockfiles, and the install state (node_modules and the package manager's
+ * state files) of the root and of every folder with a listed package.json.
+ */
+const resolutionKeyOf = async (root: string, paths: string[]): Promise<string> => {
+  const inputs = paths.filter((p) => RESOLUTION_INPUT.test(p))
+  const packageDirs = [...new Set(['.', ...paths.filter((p) => p === 'package.json' || p.endsWith('/package.json')).map(dirname)])].sort()
+  const installFiles = packageDirs.flatMap((d) => ['', ...INSTALL_STATE].map((f) => join(root, d, 'node_modules', f)))
+  const [contents, installs] = await Promise.all([
+    Promise.all(inputs.map((p) => contentKey(join(root, p)))),
+    Promise.all(installFiles.map(statKey)),
+  ])
+  const hash = createHash('sha256')
+  for (const path of paths) hash.update(`${path}\0`)
+  inputs.forEach((p, i) => hash.update(`${p}\0${contents[i]}\0`))
+  installFiles.forEach((f, i) => hash.update(`${relative(root, f)}\0${installs[i]}\0`))
   return hash.digest('hex')
 }
 
-const loadCache = async (cacheFile: string, root: string): Promise<SymbolIndex | null> => {
+/** Changes within this margin of the previous build are not trusted to the stat check (coarse mtimes, clock skew). */
+const RACY_MARGIN_MS = 2000
+
+const loadCache = async (cacheFile: string, root: string): Promise<(SymbolIndex & { writtenAt: number }) | null> => {
   try {
-    const parsed = JSON.parse(await readFile(cacheFile, 'utf8')) as Partial<SymbolIndex> | null
+    const [text, info] = await Promise.all([readFile(cacheFile, 'utf8'), stat(cacheFile)])
+    const parsed = JSON.parse(text) as Partial<SymbolIndex> | null
     if (parsed?.version !== 1 || parsed.root !== root || !parsed.files || typeof parsed.files !== 'object') return null
     const { resolutionKey, dependencyKey, startedAt } = parsed
-    return { version: 1, root, files: parsed.files, dependencies: parsed.dependencies ?? {}, resolutionKey, dependencyKey, startedAt }
+    const writtenAt = info.mtimeMs
+    return { version: 1, root, files: parsed.files, dependencies: parsed.dependencies ?? {}, resolutionKey, dependencyKey, startedAt, writtenAt }
   } catch {
     return null
   }
@@ -226,7 +259,8 @@ export async function updateIndex(root: string, options: UpdateOptions = {}): Pr
   const listed = await listFiles(root)
   const resolutionKey = await resolutionKeyOf(root, listed)
   const reuseResolutions = cached?.resolutionKey === resolutionKey
-  const trustedBefore = typeof cached?.startedAt === 'number' ? cached.startedAt : -Infinity
+  const trustedBefore =
+    typeof cached?.startedAt === 'number' ? Math.min(cached.startedAt, cached.writtenAt) - RACY_MARGIN_MS : -Infinity
 
   const files: Record<string, FileRecord> = {}
   const unchanged = new Set<string>()
@@ -239,9 +273,18 @@ export async function updateIndex(root: string, options: UpdateOptions = {}): Pr
     } catch {
       continue
     }
-    const { size, mtimeMs } = info
+    const { size, mtimeMs, ctimeMs, ino } = info
     if (size > MAX_BYTES) continue
-    if (old && validRecord(old) && old.size === size && old.mtimeMs === mtimeMs && mtimeMs < trustedBefore) {
+    const stats = { size, mtimeMs, ctimeMs, ino }
+    if (
+      old &&
+      validRecord(old) &&
+      old.size === size &&
+      old.mtimeMs === mtimeMs &&
+      old.ctimeMs === ctimeMs &&
+      old.ino === ino &&
+      mtimeMs < trustedBefore
+    ) {
       files[path] = old
       unchanged.add(path)
       continue
@@ -254,12 +297,12 @@ export async function updateIndex(root: string, options: UpdateOptions = {}): Pr
     }
     const hash = createHash('sha256').update(buf).digest('hex')
     if (old && validRecord(old) && old.hash === hash) {
-      files[path] = { ...old, size, mtimeMs }
+      files[path] = { ...old, ...stats }
       unchanged.add(path)
       continue
     }
     const { path: _path, ...extracted } = extract(path, buf.toString('utf8'))
-    files[path] = { path, hash, size, mtimeMs, resolved: {}, ...extracted }
+    files[path] = { path, hash, ...stats, resolved: {}, ...extracted }
   }
 
   const resolver = (options.resolver ?? createResolver)(root)

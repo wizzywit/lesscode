@@ -21,9 +21,9 @@ const matchersFor = (config: SizeConfig) => {
   let known = matchers.get(config)
   if (!known) {
     known = {
-      excluded: picomatch(config.excluded, { dot: true }),
-      docs: picomatch(config.docs, { dot: true }),
-      tests: picomatch(config.tests, { dot: true }),
+      excluded: picomatch([...config.excluded], { dot: true }),
+      docs: picomatch([...config.docs], { dot: true }),
+      tests: picomatch([...config.tests], { dot: true }),
     }
     matchers.set(config, known)
   }

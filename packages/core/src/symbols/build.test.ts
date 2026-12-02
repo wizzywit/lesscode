@@ -1,11 +1,21 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultCacheFile, updateIndex } from './build.ts'
 import { extractFile } from './extract.ts'
 import { createResolver } from './resolve.ts'
+
+const reads = vi.hoisted(() => ({ paths: [] as string[] }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  const readFile = (path: Parameters<typeof actual.readFile>[0], ...rest: unknown[]) => {
+    reads.paths.push(String(path))
+    return (actual.readFile as (...args: unknown[]) => unknown)(path, ...rest)
+  }
+  return { ...actual, readFile }
+})
 
 let root = ''
 
@@ -76,16 +86,33 @@ describe('updateIndex files', () => {
     expect(index.files['src/a.ts']?.exports.map((e) => e.name)).toContain('more')
   })
 
-  it('does not read a file whose size and mtime are unchanged since an earlier build', async () => {
+  it('does not read a file whose stat is unchanged and older than the margin before an earlier build', async () => {
+    const past = Math.floor(Date.now() / 1000) - 100
+    utimesSync(join(root, 'src/b.ts'), past, past)
+    await updateIndex(root, { dependencies: false })
+    reads.paths.length = 0
+    const index = await updateIndex(root, { dependencies: false })
+    expect(reads.paths).not.toContain(join(root, 'src/b.ts'))
+    expect(index.files['src/b.ts']?.exports.map((e) => e.name)).toEqual(['b'])
+  })
+
+  it('reads a file again after a same-size edit that restored its mtime', async () => {
     const past = Math.floor(Date.now() / 1000) - 100
     utimesSync(join(root, 'src/b.ts'), past, past)
     await updateIndex(root, { dependencies: false })
     put('src/b.ts', 'export const c = 1\n')
     utimesSync(join(root, 'src/b.ts'), past, past)
-    const c = counting()
-    const index = await updateIndex(root, { dependencies: false, extract: c.extract })
-    expect(c.calls).toEqual([])
-    expect(index.files['src/b.ts']?.exports.map((e) => e.name)).toEqual(['b'])
+    const index = await updateIndex(root, { dependencies: false })
+    expect(index.files['src/b.ts']?.exports.map((e) => e.name)).toEqual(['c'])
+  })
+
+  it('reads a file again when its mtime is within 2 s of the earlier build', async () => {
+    const recent = (Date.now() - 1000) / 1000
+    utimesSync(join(root, 'src/b.ts'), recent, recent)
+    await updateIndex(root, { dependencies: false })
+    reads.paths.length = 0
+    await updateIndex(root, { dependencies: false })
+    expect(reads.paths).toContain(join(root, 'src/b.ts'))
   })
 
   it('reads a file again when its mtime is not older than the build that recorded it', async () => {
@@ -202,6 +229,54 @@ describe('updateIndex files', () => {
 })
 
 describe('updateIndex resolution reuse', () => {
+  it('resolves an unchanged importer again when the file it imports is deleted', async () => {
+    await updateIndex(root, { dependencies: false })
+    rmSync(join(root, 'src/b.ts'))
+    const index = await updateIndex(root, { dependencies: false })
+    expect(index.files['src/a.ts']?.resolved['./b']).toBeNull()
+  })
+
+  it('does not read a JSON file over 1 MB for the resolution key', async () => {
+    put('data/big.json', JSON.stringify({ x: 'y'.repeat(1_500_000) }))
+    reads.paths.length = 0
+    await updateIndex(root, { dependencies: false })
+    expect(reads.paths).not.toContain(join(root, 'data/big.json'))
+  })
+
+  const depFiles = (exportsMap: Record<string, string>) => {
+    put('node_modules/dep/package.json', JSON.stringify({ name: 'dep', version: '1.0.0', exports: exportsMap }))
+    put('node_modules/dep/one.d.ts', 'export declare const one: number;\n')
+  }
+
+  it('resolves unchanged files again when packages are installed with an unchanged lockfile', async () => {
+    put('package.json', JSON.stringify({ name: 'fixture', dependencies: { dep: '1.0.0' } }))
+    put('src/a.ts', "import { one } from 'dep'\nexport const a = one\n")
+    const before = await updateIndex(root)
+    expect(before.files['src/a.ts']?.resolved.dep).toBeNull()
+    depFiles({ '.': './one.d.ts' })
+    const index = await updateIndex(root)
+    const cold = await updateIndex(root, { cacheFile: join(root, 'cold.json') })
+    expect(index.files['src/a.ts']?.resolved.dep).toBe('npm:dep')
+    expect(index.dependencies.dep?.exports.map((e) => e.name)).toEqual(['one'])
+    expect(index.files['src/a.ts']?.resolved).toEqual(cold.files['src/a.ts']?.resolved)
+    expect(index.dependencies).toEqual(cold.dependencies)
+  })
+
+  it('resolves unchanged files again when the package manager rewrites its install state', async () => {
+    put('package.json', JSON.stringify({ name: 'fixture', dependencies: { dep: '1.0.0' } }))
+    put('src/a.ts', "import { one } from 'dep/x'\nexport const a = one\n")
+    depFiles({ './y': './one.d.ts' })
+    put('node_modules/.modules.yaml', 'v1\n')
+    expect((await updateIndex(root)).files['src/a.ts']?.resolved['dep/x']).toBeNull()
+    const dir = join(root, 'node_modules')
+    const { atime, mtime } = statSync(dir)
+    depFiles({ './x': './one.d.ts' })
+    put('node_modules/.modules.yaml', 'v2 with a longer body\n')
+    utimesSync(dir, atime, mtime)
+    const index = await updateIndex(root)
+    expect(index.files['src/a.ts']?.resolved['dep/x']).toBe('npm:dep')
+  })
+
   it('keeps the resolutions of unchanged files when no path, manifest or tsconfig changed', async () => {
     await updateIndex(root, { dependencies: false })
     put('src/b.ts', 'export const b = 2\n')
