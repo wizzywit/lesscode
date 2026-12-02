@@ -64,11 +64,11 @@ The harness closes the ways it knows of for the agent to hide work from the meas
 - The agent's environment has no `CLAUDE_CODE_*`, `MAX_THINKING_TOKENS`, `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL` or `ANTHROPIC_BASE_URL` variables, which would change the model, the endpoint or Claude Code's behaviour. Auth variables stay: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK` and `CLAUDE_CODE_USE_VERTEX`. Each result lists the names removed (never the values) and whether `ANTHROPIC_API_KEY` was set.
 - git runs without the user's global or system config, hooks, sparse checkout or inherited `GIT_*` variables. Every child process (agent, setup, tests, jscpd) starts without the variables that point git at another repository, index or config.
 - The diff and the dependency check read a fresh index of the whole workspace, so skip-worktree, assume-unchanged and sparse-checkout flags cannot hide edits. `.git/info` and `.git/config` are restored before measuring.
-- Held-out tests are on disk only during the two test runs, which run with `CI=true` so a missing snapshot fails instead of being written, and with `TZ=UTC`, `LANG=en_US.UTF-8` and `LC_ALL=en_US.UTF-8`. The held-out files are removed before the agent starts, and what the agent writes at their paths is not counted.
+- Held-out tests are on disk only during three test runs (base, final and held-out-only), which run with `CI=true` so a missing snapshot fails instead of being written, and with `TZ=UTC`, `LANG=en_US.UTF-8` and `LC_ALL=en_US.UTF-8`. The held-out files are removed before the agent starts, and what the agent writes at their paths is not counted.
 - After the base test run, the harness deletes these test-runner caches, which record the test paths that ran: `node_modules/.vite/vitest`, `node_modules/.vitest`, `node_modules/.cache/jest` and `.jest-cache` (a cache behind a symlink that leads out of the workspace is skipped with a warning). Everything else the base test run leaves behind stays in the workspace, such as `*.tsbuildinfo` files, coverage reports and build output, so it can still hint at the held-out tests; the harness lists the files the base test run wrote that name a held-out test as warnings but does not delete them; see the task rules in [bench/README.md](bench/README.md).
 
 ### Cost
 
-A trial run of odudu-003 on Claude Sonnet 5.5 cost about $0.51.
+The baseline (57 runs on Claude Sonnet 5.5) cost $24.16 in total: a median of $0.19 per run, and about $3 per run for odudu-006, the most expensive task. A trial run of odudu-003 cost about $0.51.
 
 Task authoring is described in [bench/README.md](bench/README.md).
