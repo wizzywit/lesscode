@@ -20,6 +20,8 @@ function result(over: {
   covered?: number | null
   missing?: number | null
   hits?: number | null
+  /** The index reuse; null by default. */
+  indexed?: number | null
   tokens?: TokenUsage | null
   cost?: number | null
   exitCode?: number | null
@@ -83,6 +85,8 @@ function result(over: {
       dependenciesMissingFromRegistry: over.missing === undefined ? 0 : over.missing,
       dependenciesMissingNames: over.missing ? ['x'] : null,
       reuseHits: over.hits === undefined ? 1 : over.hits,
+      reuseHitsIndexed: over.indexed ?? null,
+      reuseWrapped: over.indexed == null ? null : 0,
       reuseExpected: 2,
     },
     heldOutApplied: over.heldOut ?? 0,

@@ -37,6 +37,8 @@ const result = (taskId: string): RunResult => ({
     netSourceLines: null,
     duplicatedBlocksAdded: null,
     reuseHits: null,
+    reuseHitsIndexed: null,
+    reuseWrapped: null,
     reuseExpected: 0,
     dependenciesAdded: null,
     dependenciesCoveredByPlatform: null,

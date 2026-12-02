@@ -9,6 +9,7 @@ import { addedDependencies, missingFromRegistry } from './deps.ts'
 import { countClones, runTests } from './metrics.ts'
 import { agentCommandFor, harnessDirty, runBench, type BenchConfig, type RunResult } from './run.ts'
 import { captureDiff } from './workspace.ts'
+import { updateIndex } from '@lesscode/core'
 
 vi.mock('./metrics.ts', async (original) => {
   const actual = await original<typeof import('./metrics.ts')>()
@@ -27,6 +28,11 @@ vi.mock('./deps.ts', async (original) => {
     addedDependencies: vi.fn(actual.addedDependencies),
     missingFromRegistry: vi.fn(async () => [] as string[] | null),
   }
+})
+
+vi.mock('@lesscode/core', async (original) => {
+  const actual = await original<typeof import('@lesscode/core')>()
+  return { ...actual, updateIndex: vi.fn(actual.updateIndex) }
 })
 
 vi.mock('./workspace.ts', async (original) => {
@@ -268,6 +274,37 @@ describe('runBench', () => {
     expect(result.metrics.testsPassed).toBe(true)
     expect(result.metrics.duplicatedBlocksAdded).toBeNull()
     expect(result.errors.join('\n')).toContain('jscpd boom')
+  })
+
+  it('counts reuse from the symbol index, with both index caches outside the checkout', async () => {
+    const repo = join(base, 'geo-repo')
+    await mkdir(join(repo, 'src'), { recursive: true })
+    await git(repo, 'init', '-q')
+    await writeFile(join(repo, 'src', 'geo.ts'), 'export function polygonArea(p: number[]): number { return 0 }\n')
+    await git(repo, 'add', '-A')
+    await git(repo, 'commit', '-q', '-m', 'first')
+    const geoCommit = await git(repo, 'rev-parse', 'HEAD')
+    await writeTask('geo', { expectedReuse: [{ symbol: 'polygonArea', from: 'src/geo.ts' }] }, geoCommit, repo)
+    config.keepWorkspaces = true
+    config.agent = { command: [process.execPath, FAKE, 'write-text', "import { polygonArea } from './src/geo'\nexport const y = polygonArea([])"] }
+    const result = await read(await runBench(config, { task: 'geo', variant: 'a' }), 'geo.a.json')
+    expect(result.status).toBe('ok')
+    expect(result.metrics).toMatchObject({ reuseHits: 1, reuseHitsIndexed: 1, reuseWrapped: 0 })
+    const home = dirname(result.workspace!)
+    expect((await readdir(home)).filter((f) => f.startsWith('symbols-')).sort()).toEqual(['symbols-base.json', 'symbols-final.json'])
+    expect(await readdir(result.workspace!)).not.toContain('symbols-base.json')
+  })
+
+  it('leaves the index reuse null with a warning when the base index fails, without changing the status', async () => {
+    vi.mocked(updateIndex).mockClear()
+    vi.mocked(updateIndex).mockRejectedValueOnce(new Error('index boom'))
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.status).toBe('ok')
+    expect(result.metrics.reuseHitsIndexed).toBeNull()
+    expect(result.metrics.reuseWrapped).toBeNull()
+    expect(result.warnings).toContain('index reuse failed: index boom')
+    expect(vi.mocked(updateIndex)).toHaveBeenCalledTimes(1)
   })
 
   it('records null size, reuse and dependency metrics when the diff cannot be captured', async () => {

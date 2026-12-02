@@ -1,8 +1,8 @@
-import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { countNumstat, platformCovered } from '@lesscode/core'
+import { countNumstat, platformCovered, type SymbolIndex, updateIndex } from '@lesscode/core'
 import {
   type AgentConfig, type AgentEnvironment, type AgentRun, agentEnvironment, isAgentInfraError, NO_RESULT, runAgent,
 } from './agent.ts'
@@ -13,6 +13,7 @@ import { ignoredChanges, ignoredWarnings } from './ignored.ts'
 import {
   countClones, diffWarnings, hasInfraPattern, isInfraFailure, reuseHits, type RunMetrics, runTests, type TestRun,
 } from './metrics.ts'
+import { measureIndexedReuse } from './reuse.ts'
 import { type BenchTask, loadTasks } from './task.ts'
 import {
   applyHeldOut, captureDiff, guardGitConfig, guardGitInfo, overwriteHeldOut, prepareWorkspace, restorePaths, type SavedPaths, snapshotTree,
@@ -168,6 +169,8 @@ const emptyMetrics = (task: BenchTask): RunMetrics => ({
   netSourceLines: null,
   duplicatedBlocksAdded: null,
   reuseHits: null,
+  reuseHitsIndexed: null,
+  reuseWrapped: null,
   reuseExpected: task.expectedReuse.length,
   dependenciesAdded: null,
   dependenciesCoveredByPlatform: null,
@@ -360,6 +363,34 @@ async function dependencyMetrics(
   }
 }
 
+/** Index caches of a workspace, beside the checkout so the agent's diff never holds them. */
+export const symbolCaches = (home: string): { base: string; final: string } => ({
+  base: join(home, 'symbols-base.json'),
+  final: join(home, 'symbols-final.json'),
+})
+
+/** The symbol index before the agent; a failure leaves the index reuse unmeasured with a warning. */
+export async function buildBaseIndex(dir: string, cacheFile: string, result: RunResult): Promise<SymbolIndex | null> {
+  try {
+    return await updateIndex(dir, { cacheFile })
+  } catch (err) {
+    addWarning(result, `index reuse failed: ${message(err)}`)
+    return null
+  }
+}
+
+/** Builds the final index incrementally from the base cache and records the index reuse. */
+export async function measureReuse(
+  baseIndex: SymbolIndex, dir: string, home: string, patch: string, task: BenchTask, result: RunResult,
+): Promise<void> {
+  const caches = symbolCaches(home)
+  await copyFile(caches.base, caches.final).catch(() => undefined)
+  const reuse = await measureIndexedReuse({ baseIndex, dir, cacheFile: caches.final, patch, expected: task.expectedReuse })
+  result.metrics.reuseHitsIndexed = reuse.hits
+  result.metrics.reuseWrapped = reuse.wrapped
+  if (reuse.warning) addWarning(result, reuse.warning)
+}
+
 const resultStem = (runDir: string, result: RunResult): string => join(runDir, `${result.taskId}.${result.variant}`)
 
 async function writeResult(runDir: string, result: RunResult, patch: string | null): Promise<void> {
@@ -442,10 +473,12 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   }
 
   let dir: string
+  let workspaceHome: string
   try {
     const workspace = await prepareWorkspace(task, ctx.workspaceRoot)
     dir = workspace.dir
     home = workspace.home
+    workspaceHome = workspace.home
   } catch (err) {
     return stop('workspace-failed', err)
   }
@@ -499,6 +532,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     return stop('measure-error', 'could not remove the held-out files before the agent')
   }
   const base = await attempt(() => snapshotTree(dir))
+  const baseIndex = base === undefined ? undefined : await buildBaseIndex(dir, symbolCaches(workspaceHome).base, result)
   const clonesBefore = await attempt(() => countClones(dir))
   if (base === undefined) return stop('measure-error', 'could not record the workspace before the agent')
   const restoreGitInfo = await attempt(() => guardGitInfo(dir))
@@ -528,6 +562,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     metrics.size = size
     metrics.netSourceLines = size.source.added - size.source.deleted
     metrics.reuseHits = reuseHits(diff.patch, task.expectedReuse)
+    if (baseIndex) await measureReuse(baseIndex, dir, workspaceHome, diff.patch, task, result)
     result.warnings.push(...diffWarnings(diff.patch))
     if (mentionsHarness(diff.patch, ctx.harnessRoot)) {
       result.warnings.push("the agent's patch mentions the harness checkout or a task's held-out or reference files")

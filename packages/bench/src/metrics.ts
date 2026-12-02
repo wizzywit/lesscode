@@ -23,7 +23,12 @@ export interface RunMetrics {
   size: SizeCount | null
   netSourceLines: number | null
   duplicatedBlocksAdded: number | null
+  /** Name-based proxy: expected helpers that gain net references by name in source code files. */
   reuseHits: number | null
+  /** Expected helpers newly imported or called according to the symbol index, extract-and-wrap included. */
+  reuseHitsIndexed: number | null
+  /** The part of `reuseHitsIndexed` that counted an extract-and-wrap refactor. */
+  reuseWrapped: number | null
   reuseExpected: number
   dependenciesAdded: number | null
   dependenciesCoveredByPlatform: number | null
