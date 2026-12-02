@@ -120,7 +120,7 @@ export async function runTests(cmd: string, cwd: string, timeoutMs = 600000): Pr
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-interface FilePatch {
+export interface FilePatch {
   path: string
   added: string[]
   removed: string[]
@@ -158,7 +158,7 @@ function headerPath(paths: string): string {
 }
 
 /** Splits a `git diff --no-renames` patch into its files' added and removed lines. */
-function parsePatch(patch: string): FilePatch[] {
+export function parsePatch(patch: string): FilePatch[] {
   const files: FilePatch[] = []
   let current: FilePatch | undefined
   let inHunk = false
@@ -180,13 +180,13 @@ function parsePatch(patch: string): FilePatch[] {
   return files
 }
 
-const CODE_FILE = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/
+export const CODE_FILE = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/
 
 const DEFINITION = (name: string): RegExp =>
   new RegExp(
     `^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:function\\*?|const|let|var|class)\\s+${escapeRegExp(name)}(?![\\w$])`,
   )
-const REFERENCE = (name: string): RegExp => new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`, 'g')
+export const REFERENCE = (name: string): RegExp => new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`, 'g')
 
 /**
  * A proxy for reuse: an expected helper counts when the change adds net references to it in
