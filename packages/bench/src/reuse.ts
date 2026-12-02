@@ -3,7 +3,7 @@ import {
 } from '@lesscode/core'
 import { message } from './exec.ts'
 import { CODE_FILE, parsePatch, REFERENCE } from './metrics.ts'
-import type { BenchTask, ReuseKind } from './task.ts'
+import type { BenchTask, ExpectedReuse, ReuseKind } from './task.ts'
 
 /** The start of the warning a failed index build leaves. */
 export const INDEX_WARNING = 'index reuse failed: '
@@ -18,6 +18,26 @@ export function packageOf(target: string): string | null {
   if (!typed) return name
   const scoped = /^([^_]+)__(.+)$/.exec(typed)
   return scoped ? `@${scoped[1]}/${scoped[2]}` : typed
+}
+
+/** Every export of the index named like one of the alternatives of an expected entry. */
+export const alternativeTargets = (index: SymbolIndex, alternatives: string[] = []): SymbolTarget[] =>
+  alternatives.flatMap((a) => findExports(index, a))
+
+/**
+ * Tells whether an index export or dependency export (`file` is `npm:<package>` for the latter) is the
+ * helper an expected entry names, as the reuse metric identifies it: a symbol entry by the export
+ * of `from`, one of its re-exports, or an `alternatives` name; a package entry by the package, also
+ * through its `@types/` package; a module entry by the file. Null for a global, which nothing exports.
+ */
+export function reuseMatcher(index: SymbolIndex, entry: ExpectedReuse): ((hit: SymbolTarget) => boolean) | null {
+  const { symbol, from, kind = 'symbol', alternatives } = entry
+  if (kind === 'global') return null
+  if (kind === 'package') return (hit) => packageOf(hit.file) === from
+  if (kind === 'module') return (hit) => hit.file === from
+  const targets = [{ file: from, name: symbol }, ...alternativeTargets(index, alternatives)]
+  const accepted = targets.flatMap((t) => exportersOf(index, t))
+  return (hit) => accepted.some((t) => same(t, hit))
 }
 
 /** The source code files of a patch, in patch order, and their added lines. */
@@ -146,7 +166,7 @@ export function indexedReuse(
   let wrapped = 0
   let movedHits = 0
   for (const { symbol, from, kind = 'symbol', alternatives = [] } of expected) {
-    const others = alternatives.flatMap((a) => findExports(finalIndex, a))
+    const others = alternativeTargets(finalIndex, alternatives)
     const targets = [...(kind === 'symbol' ? [{ file: from, name: symbol }] : []), ...others]
     if (newlyUsed(kind, symbol, from) || others.some((t) => newlyReferenced(t, changed)) || targets.some(newDeclarationUse)) {
       hits += 1

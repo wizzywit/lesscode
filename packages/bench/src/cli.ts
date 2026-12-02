@@ -5,11 +5,13 @@ import { parseArgs } from 'node:util'
 import { killAll, message } from './exec.ts'
 import { renderMultiRunReport, renderReport } from './report.ts'
 import { type BenchConfig, parseBenchConfig } from './config.ts'
+import { runRecall } from './recall.ts'
 import { type RescoreOptions, rescoreRun } from './rescore.ts'
 import { type RunResult, runBench } from './run.ts'
 
 const USAGE = `Usage:
   bench run [--task <id>] [--variant <name>] [--config <path>] [--reference]
+  bench recall [--task <id>] [--out <file>] [--config <path>]
   bench report <runDir> [<runDir>...] [--out <file>]
   bench rescore <runDir> [<runDir>...] [--config <path>] [--recompute-index]`
 
@@ -77,6 +79,12 @@ async function main(argv: string[]): Promise<number> {
   if (command === 'run') {
     const config = await readConfig(values.config)
     console.log(await runBench(config, { task: values.task, variant: values.variant, reference: values.reference }))
+    return 0
+  }
+  if (command === 'recall') {
+    const { markdown } = await runRecall(await readConfig(values.config), { task: values.task })
+    if (values.out) await writeFile(values.out, markdown)
+    process.stdout.write(markdown)
     return 0
   }
   if (command === 'rescore' && runDirs.length) {

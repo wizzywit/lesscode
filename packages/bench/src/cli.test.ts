@@ -99,6 +99,55 @@ describe('bench run', () => {
   })
 })
 
+describe('bench recall', () => {
+  const setup = async (): Promise<void> => {
+    const git = (...args: string[]) =>
+      run('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: join(base, 'repo') })
+    await mkdir(join(base, 'repo'))
+    await git('init', '-q')
+    await writeFile(join(base, 'repo', 'geo.ts'), '/** Area of a polygon. */\nexport function polygonArea(): number { return 0 }\n')
+    await git('add', '-A')
+    await git('commit', '-q', '-m', 'first')
+    const commit = (await git('rev-parse', 'HEAD')).stdout.trim()
+    for (const id of ['x1', 'x2']) {
+      await mkdir(join(base, 'tasks', id), { recursive: true })
+      const task = {
+        id, repo: join(base, 'repo'), commit, prompt: 'find the polygon area', test: 'true',
+        setup: id === 'x2' ? 'false' : 'true', expectedReuse: [{ symbol: 'polygonArea', from: 'geo.ts' }],
+      }
+      await writeFile(join(base, 'tasks', id, 'task.json'), JSON.stringify(task))
+    }
+    const config = { tasksDir: 'tasks', resultsDir: 'results', agent: { command: ['no-such-agent'] }, variants: [{ name: 'baseline' }] }
+    await writeFile(join(base, 'bench.json'), JSON.stringify(config))
+  }
+
+  it('probes a task, prints the Markdown and writes recall.json and recall.md', { timeout: 30_000 }, async () => {
+    await setup()
+    const out = await cli('recall', '--task', 'x1', '--config', 'bench.json')
+    expect(out).toContain('| all entries | prompt | 1 | 1/1 | 1/1 | 1/1 |')
+    expect(out).toContain('| x1 | polygonArea | symbol | 1 | 1 | polygonArea | polygonArea |')
+    const [dir] = (await readdir(join(base, 'results'))).filter((d) => d.startsWith('recall-'))
+    expect(await readFile(join(base, 'results', dir, 'recall.md'), 'utf8')).toBe(out)
+    const json = JSON.parse(await readFile(join(base, 'results', dir, 'recall.json'), 'utf8'))
+    expect(json.entries).toHaveLength(1)
+    expect(json.totals.all.prompt).toEqual({ n: 1, at1: 1, at5: 1, at10: 1 })
+  })
+
+  it('reports a task whose setup fails and goes on; --out also writes the Markdown there', { timeout: 30_000 }, async () => {
+    await setup()
+    const file = join(base, 'out.md')
+    const out = await cli('recall', '--out', file, '--config', 'bench.json')
+    expect(out).toContain('x2: failed:')
+    expect(out).toContain('| x1 | polygonArea | symbol | 1 | 1 |')
+    expect(await readFile(file, 'utf8')).toBe(out)
+  })
+
+  it('names the valid tasks for an unknown --task', async () => {
+    await setup()
+    await expect(cli('recall', '--task', 'nope', '--config', 'bench.json')).rejects.toThrow(/valid task ids: x1, x2/)
+  })
+})
+
 describe('bench report', () => {
   it('writes report.md into a single run directory and prints it', async () => {
     const dir = await runDir('r1', ['a'])

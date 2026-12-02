@@ -1,0 +1,204 @@
+import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { searchSymbols, type SymbolIndex, updateIndex } from '@lesscode/core'
+import type { BenchConfig } from './config.ts'
+import { message } from './exec.ts'
+import { reuseMatcher } from './reuse.ts'
+import { runSetup } from './run.ts'
+import { type BenchTask, loadTasks, type ReuseKind } from './task.ts'
+import { prepareWorkspace } from './workspace.ts'
+
+/** The results returned for each query. */
+export const RECALL_LIMIT = 10
+const TOP_SHOWN = 3
+
+/**
+ * Tasks the agent never solved with reuse in any of the three Bash rounds, from the re-scored results in `bench-results/indexed-2026-12-02/`: the
+ * results hold a count of reused entries per run, not which entry, so every entry of these tasks
+ * counts as missed.
+ */
+export const MISSED_TASKS = ['excalidraw-002', 'excalidraw-003', 'excalidraw-005', 'excalidraw-007', 'odudu-005']
+
+/** The words `keywordQuery` drops: articles, pronouns, auxiliaries, prepositions and conjunctions. Fixed so runs compare. */
+export const STOP_WORDS = [
+  'a', 'about', 'above', 'after', 'again', 'all', 'also', 'am', 'an', 'and', 'any', 'are', 'as', 'at', 'be', 'because', 'been',
+  'before', 'being', 'below', 'between', 'both', 'but', 'by', 'can', 'could', 'did', 'do', 'does', 'doing', 'down', 'during',
+  'each', 'few', 'for', 'from', 'further', 'had', 'has', 'have', 'having', 'he', 'her', 'here', 'hers', 'him', 'his', 'how',
+  'i', 'if', 'in', 'into', 'is', 'it', 'its', 'itself', 'just', 'me', 'more', 'most', 'my', 'no', 'nor', 'not', 'now', 'of',
+  'off', 'on', 'once', 'only', 'or', 'other', 'our', 'out', 'over', 'own', 'same', 'she', 'should', 'so', 'some', 'such', 'than',
+  'that', 'the', 'their', 'them', 'then', 'there', 'these', 'they', 'this', 'those', 'through', 'to', 'too', 'under', 'until',
+  'up', 'very', 'was', 'we', 'were', 'what', 'when', 'where', 'which', 'while', 'who', 'whom', 'why', 'will', 'with', 'would',
+  'you', 'your',
+]
+
+const STOP = new Set(STOP_WORDS)
+
+/** The prompt's alphanumeric tokens in order, stop words dropped, joined by spaces. */
+export const keywordQuery = (prompt: string): string =>
+  prompt
+    .split(/[^A-Za-z0-9]+/)
+    .filter((t) => t !== '' && !STOP.has(t.toLowerCase()))
+    .join(' ')
+
+export interface TopHit {
+  name: string
+  file: string
+}
+
+/** `rank`: 1-based position of the first matching hit, null when not in the top 10, `n/a` for a global entry. */
+export interface QueryProbe {
+  rank: number | 'n/a' | null
+  top: TopHit[]
+}
+
+export interface EntryProbe {
+  task: string
+  symbol: string
+  from: string
+  kind: ReuseKind
+  prompt: QueryProbe
+  keywords: QueryProbe
+}
+
+/** Runs both queries for every expected entry of the task against an index. */
+export function probeTask(index: SymbolIndex, task: BenchTask): EntryProbe[] {
+  const run = (text: string) => searchSymbols(index, { text, limit: RECALL_LIMIT })
+  const hits = { prompt: run(task.prompt), keywords: run(keywordQuery(task.prompt)) }
+  return task.expectedReuse.map((entry) => {
+    const matches = reuseMatcher(index, entry)
+    const probe = (found: typeof hits.prompt): QueryProbe => {
+      const at = matches === null ? -1 : found.findIndex((h) => matches(h))
+      return {
+        rank: matches === null ? 'n/a' : at === -1 ? null : at + 1,
+        top: found.slice(0, TOP_SHOWN).map((h) => ({ name: h.name, file: h.file })),
+      }
+    }
+    return {
+      task: task.id,
+      symbol: entry.symbol,
+      from: entry.from,
+      kind: entry.kind ?? 'symbol',
+      prompt: probe(hits.prompt),
+      keywords: probe(hits.keywords),
+    }
+  })
+}
+
+export interface Recall {
+  n: number
+  at1: number
+  at5: number
+  at10: number
+}
+
+export interface Totals {
+  prompt: Recall
+  keywords: Recall
+}
+
+/** Recall at 1, 5 and 10 per query type over the entries of the given tasks (all entries when null); global entries are left out. */
+export function recallTotals(entries: EntryProbe[], tasks: string[] | null): Totals {
+  const chosen = entries.filter((e) => e.prompt.rank !== 'n/a' && (tasks === null || tasks.includes(e.task)))
+  const of = (query: 'prompt' | 'keywords'): Recall => {
+    const ranks = chosen.map((e) => e[query].rank).filter((r): r is number => typeof r === 'number')
+    const within = (k: number): number => ranks.filter((r) => r <= k).length
+    return { n: chosen.length, at1: within(1), at5: within(5), at10: within(10) }
+  }
+  return { prompt: of('prompt'), keywords: of('keywords') }
+}
+
+export interface TaskProbe {
+  id: string
+  status: 'ok' | 'failed'
+  error: string | null
+}
+
+export interface RecallResult {
+  tasks: TaskProbe[]
+  entries: EntryProbe[]
+}
+
+const cell = (text: string): string => text.replace(/\|/g, '\\|')
+const share = (hits: number, n: number): string => `${hits}/${n}`
+const rankText = (rank: QueryProbe['rank']): string => (rank === null ? '-' : String(rank))
+const names = (top: TopHit[]): string => (top.length ? cell(top.map((h) => h.name).join(', ')) : '-')
+
+/** The Markdown report: totals, failed tasks, and one row per entry with the top 3 hit names of each query. */
+export function renderRecall(result: RecallResult): string {
+  const lines = [
+    '# Search recall',
+    '',
+    `Rank of the expected helper among the top ${RECALL_LIMIT} results of \`searchSymbols\`; \`-\` is absent, \`n/a\` a global entry (left out of the totals).`,
+    '',
+    '| Entries | Query | n | recall@1 | recall@5 | recall@10 |',
+    '| --- | --- | --- | --- | --- | --- |',
+  ]
+  const sets: [string, string[] | null][] = [['all entries', null], ['missed entries', MISSED_TASKS]]
+  for (const [label, tasks] of sets) {
+    const totals = recallTotals(result.entries, tasks)
+    for (const query of ['prompt', 'keywords'] as const) {
+      const r = totals[query]
+      lines.push(`| ${label} | ${query} | ${r.n} | ${share(r.at1, r.n)} | ${share(r.at5, r.n)} | ${share(r.at10, r.n)} |`)
+    }
+  }
+  const failed = result.tasks.filter((t) => t.status === 'failed')
+  if (failed.length) {
+    lines.push('', 'Tasks not probed:', '', ...failed.map((t) => `- ${t.id}: failed: ${t.error}`))
+  }
+  lines.push(
+    '',
+    '| Task | Symbol | Kind | Rank (prompt) | Rank (keywords) | Top 3 (prompt) | Top 3 (keywords) |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+    ...result.entries.map(
+      (e) =>
+        `| ${e.task} | ${cell(e.symbol)} | ${e.kind} | ${rankText(e.prompt.rank)} | ${rankText(e.keywords.rank)} | ${names(e.prompt.top)} | ${names(e.keywords.top)} |`,
+    ),
+  )
+  return lines.join('\n') + '\n'
+}
+
+/** Checks out the task at its pinned commit, runs its setup, builds the index and probes it; the workspace is deleted afterwards. */
+async function probeWorkspace(task: BenchTask, root: string): Promise<EntryProbe[]> {
+  const { dir, home } = await prepareWorkspace(task, root)
+  try {
+    if (task.setup) await runSetup(task.setup, dir)
+    const index = await updateIndex(dir, { cacheFile: join(home, 'symbols-recall.json') })
+    return probeTask(index, task)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+}
+
+export interface RecallOptions {
+  task?: string
+}
+
+/** Probes every task (or the one named) and writes `recall.json` and `recall.md` to `<resultsDir>/recall-<timestamp>/`. Costs no tokens. */
+export async function runRecall(config: BenchConfig, options: RecallOptions = {}): Promise<{ dir: string; markdown: string }> {
+  const all = await loadTasks(config.tasksDir)
+  const tasks = all.filter((t) => !options.task || t.id === options.task)
+  if (!tasks.length) throw new Error(`no task "${options.task}"; valid task ids: ${all.map((t) => t.id).join(', ')}`)
+  const dir = resolve(config.resultsDir, `recall-${new Date().toISOString().replace(/[:.]/g, '-')}`)
+  await mkdir(dir, { recursive: true })
+  const root = join(tmpdir(), 'pcb-ws')
+  await mkdir(root, { recursive: true })
+  const result: RecallResult = { tasks: [], entries: [] }
+  for (const task of tasks) {
+    try {
+      result.entries.push(...(await probeWorkspace(task, root)))
+      result.tasks.push({ id: task.id, status: 'ok', error: null })
+    } catch (err) {
+      result.tasks.push({ id: task.id, status: 'failed', error: message(err) })
+    }
+    const last = result.tasks.at(-1)!
+    console.error(`recall ${task.id} ${last.status}${last.error ? `: ${last.error}` : ''}`)
+  }
+  const markdown = renderRecall(result)
+  await writeFile(
+    join(dir, 'recall.json'),
+    JSON.stringify({ ...result, totals: { all: recallTotals(result.entries, null), missed: recallTotals(result.entries, MISSED_TASKS) } }, null, 2) + '\n',
+  )
+  await writeFile(join(dir, 'recall.md'), markdown)
+  return { dir, markdown }
+}

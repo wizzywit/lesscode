@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { type SymbolIndex, updateIndex } from '@lesscode/core'
 import { afterEach, describe, expect, it } from 'vitest'
 import { reuseHits } from './metrics.ts'
-import { indexedReuse, measureIndexedReuse, packageOf, reuseInputs } from './reuse.ts'
+import { indexedReuse, measureIndexedReuse, packageOf, reuseInputs, reuseMatcher } from './reuse.ts'
 
 const dirs: string[] = []
 
@@ -360,5 +360,23 @@ describe('measureIndexedReuse', () => {
     const dir = tempDir()
     const out = await measureIndexedReuse({ baseIndex: base, dir, cacheFile: join(dir, 'cache.json'), patch: '', expected })
     expect(out).toEqual({ hits: null, wrapped: null, moved: null, warning: expect.stringMatching(/^index reuse failed: /) })
+  })
+})
+
+describe('reuseMatcher', () => {
+  it('matches the export, its re-exports and the alternatives, by kind', async () => {
+    const index = await indexOf({ ...BASE, 'src/alt.ts': 'export const shoelace = 1\n' })
+    const symbol = reuseMatcher(index, { symbol: 'polygonArea', from: 'src/geo.ts', alternatives: ['shoelace'] })!
+    expect(symbol({ file: 'src/geo.ts', name: 'polygonArea' })).toBe(true)
+    expect(symbol({ file: 'src/index.ts', name: 'polygonArea' })).toBe(true)
+    expect(symbol({ file: 'src/alt.ts', name: 'shoelace' })).toBe(true)
+    expect(symbol({ file: 'src/app.ts', name: 'run' })).toBe(false)
+    const pkg = reuseMatcher(index, { symbol: 'x', from: 'curvy', kind: 'package' })!
+    expect(pkg({ file: 'npm:curvy', name: 'any' })).toBe(true)
+    expect(pkg({ file: 'npm:@types/curvy', name: 'any' })).toBe(true)
+    expect(pkg({ file: 'npm:other', name: 'any' })).toBe(false)
+    const mod = reuseMatcher(index, { symbol: 'x', from: 'src/app.ts', kind: 'module' })!
+    expect(mod({ file: 'src/app.ts', name: 'run' })).toBe(true)
+    expect(reuseMatcher(index, { symbol: 'Collator', from: 'Intl', kind: 'global' })).toBeNull()
   })
 })
