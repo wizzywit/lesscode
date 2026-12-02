@@ -1,5 +1,5 @@
 import type { SymbolIndex } from './build.ts'
-import { referencesTo, referenceMap } from './references.ts'
+import { NPM, referenceMap, referencesTo } from './references.ts'
 import type { ExportedSymbol, SymbolKind } from './types.ts'
 
 export interface SearchHit {
@@ -31,7 +31,8 @@ export function searchSymbols(
 ): SearchHit[] {
   const wanted = [...new Set(tokenize(query.text))]
   if (wanted.length === 0) return []
-  const limit = Math.min(Math.max(Math.floor(query.limit ?? DEFAULT_LIMIT), 0), MAX_LIMIT)
+  const asked = Number.isFinite(query.limit) ? Math.floor(query.limit as number) : DEFAULT_LIMIT
+  const limit = Math.min(Math.max(asked, 0), MAX_LIMIT)
   const map = referenceMap(index)
   const hits = new Map<string, SearchHit>()
 
@@ -39,13 +40,13 @@ export function searchSymbols(
     const pathTokens = new Set(tokenize(file))
     for (const s of symbols) {
       if (query.kind && s.kind !== query.kind) continue
-      const nameTokens = new Set([...tokenize(s.name), ...(s.localName ? tokenize(s.localName) : [])])
+      const nameTokens = [...new Set([...tokenize(s.name), ...(s.localName ? tokenize(s.localName) : [])])]
       const docTokens = new Set(tokenize(s.doc))
       const sigTokens = new Set(tokenize(s.signature))
       let sum = 0
       for (const t of wanted) {
-        if (nameTokens.has(t)) sum += 3
-        else if (t.length >= 3 && [...nameTokens].some((n) => n.startsWith(t))) sum += 1.5
+        if (nameTokens.includes(t)) sum += 3
+        else if (t.length >= 3 && nameTokens.some((n) => n.startsWith(t))) sum += 1.5
         if (docTokens.has(t)) sum += 1
         if (sigTokens.has(t)) sum += 1
         if (pathTokens.has(t)) sum += 0.5
@@ -69,7 +70,7 @@ export function searchSymbols(
   }
 
   for (const record of Object.values(index.files)) consider(record.path, (s) => s.line, record.exports)
-  for (const dep of Object.values(index.dependencies)) consider(`npm:${dep.package}`, () => null, dep.exports)
+  for (const dep of Object.values(index.dependencies)) consider(`${NPM}${dep.package}`, () => null, dep.exports)
 
   return [...hits.values()]
     .sort((a, b) => b.score - a.score || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))

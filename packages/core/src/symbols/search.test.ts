@@ -88,6 +88,8 @@ describe('searchSymbols', () => {
     const many = indexOf([file('src/m.ts', Array.from({ length: 80 }, (_, i) => sym(`item${i}`)))])
     expect(searchSymbols(many, { text: 'item', limit: 500 })).toHaveLength(50)
     expect(searchSymbols(many, { text: 'item' })).toHaveLength(10)
+    expect(searchSymbols(many, { text: 'item', limit: Number.NaN })).toHaveLength(10)
+    expect(searchSymbols(many, { text: 'item', limit: Number.POSITIVE_INFINITY })).toHaveLength(10)
   })
 
   it('ranks a widely imported helper first', () => {

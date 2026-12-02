@@ -10,7 +10,7 @@ export type ReferenceMap = Map<string, string[]>
 
 type Resolved = { symbol: SymbolTarget } | { module: string }
 
-const NPM = 'npm:'
+export const NPM = 'npm:'
 const keyOf = (file: string, name: string): string => `${file}\u0000${name}`
 const compareTargets = (a: SymbolTarget, b: SymbolTarget): number =>
   a.file < b.file ? -1 : a.file > b.file ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0
