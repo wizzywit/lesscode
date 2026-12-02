@@ -1,12 +1,24 @@
-import { classifyPath, findExports, referenceMap, referencesTo, type SymbolIndex, type SymbolTarget, updateIndex } from '@lesscode/core'
+import {
+  classifyPath, exportersOf, type FileRecord, findExports, NPM, referenceMap, referencesTo, type SymbolIndex, type SymbolTarget, updateIndex,
+} from '@lesscode/core'
 import { message } from './exec.ts'
 import { CODE_FILE, parsePatch, REFERENCE } from './metrics.ts'
-import type { BenchTask } from './task.ts'
+import type { BenchTask, ReuseKind } from './task.ts'
 
 /** The start of the warning a failed index build leaves. */
 export const INDEX_WARNING = 'index reuse failed: '
 
 const same = (a: SymbolTarget, b: SymbolTarget): boolean => a.file === b.file && a.name === b.name
+
+/** The package a resolved `npm:` target belongs to; an `@types/` package stands for the package it types. */
+export function packageOf(target: string): string | null {
+  if (!target.startsWith(NPM)) return null
+  const name = target.slice(NPM.length)
+  const typed = /^@types\/(.+)$/.exec(name)?.[1]
+  if (!typed) return name
+  const scoped = /^([^_]+)__(.+)$/.exec(typed)
+  return scoped ? `@${scoped[1]}/${scoped[2]}` : typed
+}
 
 /** The source code files of a patch, in patch order, and their added lines. */
 export function reuseInputs(patch: string): { changed: string[]; addedLines: string } {
@@ -15,7 +27,9 @@ export function reuseInputs(patch: string): { changed: string[]; addedLines: str
 }
 
 /**
- * Expected helpers the change newly imports or calls according to the symbol index. An entry
+ * Expected helpers the change newly imports or calls according to the symbol index: an export of
+ * `from` (also a member of its default-exported object), a package or module imported under any
+ * name, or a platform global path. A symbol entry
  * also counts, as wrapped, when the change turns the helper into a wrapper around a new export
  * that another changed file uses (extract-and-wrap). Each entry counts once.
  */
@@ -61,13 +75,47 @@ export function indexedReuse(
     })
   }
 
+  // a changed file for which the test holds after the change but not before it
+  const newlyIn = (test: (record: FileRecord, index: SymbolIndex) => boolean): boolean =>
+    changed.some((f) => {
+      const after = finalIndex.files[f]
+      const before = baseIndex.files[f]
+      return !!after && test(after, finalIndex) && !(before && test(before, baseIndex))
+    })
+  const importsWhere = (record: FileRecord, match: (target: string) => boolean): boolean =>
+    record.imports.some((i) => {
+      const target = record.resolved[i.specifier]
+      return !!target && match(target)
+    })
+  // `local.member` on a binding of the default export of `from`, also when imported through a re-export
+  const usesDefaultMember = (from: string, member: string) => {
+    const exporters = new Map<SymbolIndex, SymbolTarget[]>()
+    return (record: FileRecord, index: SymbolIndex): boolean => {
+      if (!record.memberUses.some((u) => u.endsWith(`.${member}`))) return false
+      const defaults = exporters.get(index) ?? exportersOf(index, { file: from, name: 'default' })
+      exporters.set(index, defaults)
+      return record.imports.some((i) => {
+      const target = record.resolved[i.specifier]
+        return i.names.some(
+          (n) => defaults.some((d) => d.file === target && d.name === n.imported) && record.memberUses.includes(`${n.local}.${member}`),
+        )
+      })
+    }
+  }
+  const newlyUsed = (kind: ReuseKind, symbol: string, from: string): boolean => {
+    if (kind === 'package') return newlyIn((r) => importsWhere(r, (t) => packageOf(t) === from))
+    if (kind === 'module') return newlyIn((r) => importsWhere(r, (t) => t === from))
+    if (kind === 'global') return newlyIn((r) => r.globalUses.includes(`${from}.${symbol}`))
+    return newlyReferenced({ file: from, name: symbol }, changed) || newlyIn(usesDefaultMember(from, symbol))
+  }
+
   let hits = 0
   let wrapped = 0
-  for (const { symbol, from, alternatives = [] } of expected) {
-    const targets = [{ file: from, name: symbol }, ...alternatives.flatMap((a) => findExports(finalIndex, a))]
-    if (targets.some((t) => newlyReferenced(t, changed))) {
+  for (const { symbol, from, kind = 'symbol', alternatives = [] } of expected) {
+    const others = alternatives.flatMap((a) => findExports(finalIndex, a))
+    if (newlyUsed(kind, symbol, from) || others.some((t) => newlyReferenced(t, changed))) {
       hits += 1
-    } else if (wraps(symbol, from)) {
+    } else if (kind === 'symbol' && wraps(symbol, from)) {
       hits += 1
       wrapped += 1
     } else if (alternatives.some((a) => findExports(finalIndex, a).length === 0 && REFERENCE(a).test(addedLines))) {

@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { type SymbolIndex, updateIndex } from '@lesscode/core'
 import { afterEach, describe, expect, it } from 'vitest'
 import { reuseHits } from './metrics.ts'
-import { indexedReuse, measureIndexedReuse, reuseInputs } from './reuse.ts'
+import { indexedReuse, measureIndexedReuse, packageOf, reuseInputs } from './reuse.ts'
 
 const dirs: string[] = []
 
@@ -143,6 +143,107 @@ describe('indexedReuse', () => {
     const platform = [{ symbol: 'sortNames', from: 'src/s.ts', alternatives: ['Intl.Collator'] }]
     expect(indexedReuse(base, final, ['src/app.ts'], platform, 'const c = new Intl.Collator()')).toEqual({ hits: 1, wrapped: 0 })
     expect(indexedReuse(base, final, ['src/app.ts'], platform, 'const c = 1')).toEqual({ hits: 0, wrapped: 0 })
+  })
+})
+
+const NODE_MODULES = {
+  '.gitignore': 'node_modules/\n',
+  'node_modules/points-on-curve/package.json': '{ "name": "points-on-curve", "version": "1.0.0", "types": "index.d.ts" }',
+  'node_modules/points-on-curve/index.d.ts': 'export declare function simplify(points: number[][], tolerance: number): number[][]\n',
+  'node_modules/qrcode/package.json': '{ "name": "qrcode", "version": "1.5.0", "main": "lib/index.js" }',
+  'node_modules/qrcode/lib/index.js': 'exports.toDataURL = () => ""\n',
+  'node_modules/@types/qrcode/package.json': '{ "name": "@types/qrcode", "version": "1.5.0", "types": "index.d.ts" }',
+  'node_modules/@types/qrcode/index.d.ts': 'export declare function toDataURL(text: string): Promise<string>\n',
+}
+
+describe('indexedReuse by kind', () => {
+  const curve = [{ symbol: 'points-on-curve', from: 'points-on-curve', kind: 'package' as const }]
+
+  it('counts a package entry when a changed file starts to import the package under any name', async () => {
+    const base = await indexOf({ ...BASE, ...NODE_MODULES })
+    const final = await indexOf({ ...BASE, ...NODE_MODULES, 'src/app.ts': "import { simplify } from 'points-on-curve'\nexport const run = () => simplify([], 1)\n" })
+    expect(indexedReuse(base, final, ['src/app.ts'], curve, '')).toEqual({ hits: 1, wrapped: 0 })
+  })
+
+  it('does not count a package entry for a file that already imported the package', async () => {
+    const app = "import { simplify } from 'points-on-curve'\nexport const run = () => simplify([], 1)\n"
+    const base = await indexOf({ ...BASE, ...NODE_MODULES, 'src/app.ts': app })
+    const final = await indexOf({ ...BASE, ...NODE_MODULES, 'src/app.ts': `${app}export const two = 2\n` })
+    expect(indexedReuse(base, final, ['src/app.ts'], curve, '')).toEqual({ hits: 0, wrapped: 0 })
+  })
+
+  it('counts a package whose types come from its @types package', async () => {
+    const qr = [{ symbol: 'toDataURL', from: 'qrcode', kind: 'package' as const }]
+    const base = await indexOf({ ...BASE, ...NODE_MODULES })
+    const final = await indexOf({ ...BASE, ...NODE_MODULES, 'src/app.ts': "import qrcode from 'qrcode'\nexport const run = () => qrcode.toDataURL('x')\n" })
+    expect(final.files['src/app.ts']?.resolved.qrcode).toBe('npm:@types/qrcode')
+    expect(indexedReuse(base, final, ['src/app.ts'], qr, '')).toEqual({ hits: 1, wrapped: 0 })
+  })
+
+  it('counts a module entry when a changed file starts to import that file under any name', async () => {
+    const csv = [{ symbol: '@/lib/csv', from: 'src/csv.ts', kind: 'module' as const }]
+    const base = await indexOf(BASE)
+    const withCsv = { ...BASE, 'src/csv.ts': 'export function protectCells(rows: string[]) { return rows }\n' }
+    const used = await indexOf({ ...withCsv, 'src/app.ts': "import { protectCells } from './csv'\nexport const run = () => protectCells([])\n" })
+    expect(indexedReuse(base, used, ['src/csv.ts', 'src/app.ts'], csv, '')).toEqual({ hits: 1, wrapped: 0 })
+    const unused = await indexOf(withCsv)
+    expect(indexedReuse(base, unused, ['src/csv.ts'], csv, '')).toEqual({ hits: 0, wrapped: 0 })
+  })
+
+  it('counts a global entry when a changed file starts to use the global path', async () => {
+    const collator = [{ symbol: 'Collator', from: 'Intl', kind: 'global' as const }]
+    const base = await indexOf(BASE)
+    const used = await indexOf({ ...BASE, 'src/app.ts': 'const c = new Intl.Collator()\nexport const run = () => c.compare("a", "b")\n' })
+    expect(indexedReuse(base, used, ['src/app.ts'], collator, '')).toEqual({ hits: 1, wrapped: 0 })
+    const shadowed = await indexOf({ ...BASE, 'src/app.ts': 'const Intl = { Collator: class {} }\nexport const run = () => new Intl.Collator()\n' })
+    expect(indexedReuse(base, shadowed, ['src/app.ts'], collator, '')).toEqual({ hits: 0, wrapped: 0 })
+  })
+
+  it('keeps counting a global entry\'s alternative named on an added line', async () => {
+    const collator = [{ symbol: 'Collator', from: 'Intl', kind: 'global' as const, alternatives: ['localeCompare'] }]
+    const base = await indexOf(BASE)
+    expect(indexedReuse(base, base, ['src/app.ts'], collator, 'a.localeCompare(b)')).toEqual({ hits: 1, wrapped: 0 })
+  })
+})
+
+describe('indexedReuse of a member of a default-exported object', () => {
+  const PRISMA = {
+    ...BASE,
+    'src/prisma.ts': "const getTimestampDiffSQL = (a: string) => a\nexport default { getTimestampDiffSQL }\n",
+    'src/other.ts': "const getTimestampDiffSQL = (a: string) => a\nexport default { getTimestampDiffSQL }\n",
+    'src/lib.ts': "export { default as prisma } from './prisma'\n",
+  }
+  const diff = [{ symbol: 'getTimestampDiffSQL', from: 'src/prisma.ts' }]
+
+  it('counts a destructured member of the default import', async () => {
+    const base = await indexOf(PRISMA)
+    const final = await indexOf({
+      ...PRISMA,
+      'src/app.ts': "import prisma from './prisma'\nexport const run = () => { const { getTimestampDiffSQL } = prisma; return getTimestampDiffSQL('x') }\n",
+    })
+    expect(indexedReuse(base, final, ['src/app.ts'], diff, '')).toEqual({ hits: 1, wrapped: 0 })
+  })
+
+  it('counts a member access on the default re-exported through another module', async () => {
+    const base = await indexOf(PRISMA)
+    const final = await indexOf({ ...PRISMA, 'src/app.ts': "import { prisma } from './lib'\nexport const run = () => prisma.getTimestampDiffSQL('x')\n" })
+    expect(indexedReuse(base, final, ['src/app.ts'], diff, '')).toEqual({ hits: 1, wrapped: 0 })
+  })
+
+  it('does not count the same member on the default of another module', async () => {
+    const base = await indexOf(PRISMA)
+    const final = await indexOf({ ...PRISMA, 'src/app.ts': "import other from './other'\nexport const run = () => other.getTimestampDiffSQL('x')\n" })
+    expect(indexedReuse(base, final, ['src/app.ts'], diff, '')).toEqual({ hits: 0, wrapped: 0 })
+  })
+})
+
+describe('packageOf', () => {
+  it('maps a types package to the package it types', () => {
+    expect(packageOf('npm:qrcode')).toBe('qrcode')
+    expect(packageOf('npm:@types/qrcode')).toBe('qrcode')
+    expect(packageOf('npm:@types/babel__core')).toBe('@babel/core')
+    expect(packageOf('npm:@scope/x')).toBe('@scope/x')
+    expect(packageOf('src/a.ts')).toBeNull()
   })
 })
 
