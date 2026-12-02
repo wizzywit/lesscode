@@ -25,43 +25,96 @@ const dependencyNames = (index: SymbolIndex): Map<string, Set<string>> => {
   return out
 }
 
-// What `name` exported by module `file` is defined as, following re-export chains.
-const resolveName = (
-  index: SymbolIndex,
-  depNames: Map<string, Set<string>>,
-  file: string,
-  name: string,
-  strict: boolean,
-  seen: Set<string>,
-): Resolved[] => {
-  if (file.startsWith(NPM)) {
-    const known = depNames.get(file)
-    return strict && known && !known.has(name) ? [] : [{ symbol: { file, name } }]
-  }
-  const visit = keyOf(file, name)
-  if (seen.has(visit)) return []
-  seen.add(visit)
-  const record = index.files[file]
-  if (!record) return []
-  if (record.exports.some((e) => e.name === name)) return [{ symbol: { file, name } }]
-  const out: Resolved[] = []
-  for (const re of record.reExports) {
-    if (re.names === '*') continue
-    const target = record.resolved[re.specifier]
-    if (!target) continue
-    for (const n of re.names) {
-      if (n.exported !== name) continue
-      if (n.imported === '*') out.push({ module: target })
-      else out.push(...resolveName(index, depNames, target, n.imported, false, seen))
+export interface ReferenceStats {
+  tables: number
+}
+
+type ExportTable = Map<string, Resolved[]>
+
+const sameResolved = (a: Resolved, b: Resolved): boolean =>
+  'symbol' in a
+    ? 'symbol' in b && a.symbol.file === b.symbol.file && a.symbol.name === b.symbol.name
+    : 'module' in b && a.module === b.module
+
+// Export tables are built once per module: name -> what it is defined as, following re-export chains.
+const exportTables = (index: SymbolIndex, depNames: Map<string, Set<string>>, stats?: ReferenceStats) => {
+  const memo = new Map<string, ExportTable>()
+  const stack = new Map<string, number>()
+  let low = Infinity
+
+  const tableOf = (file: string): ExportTable => {
+    const known = memo.get(file)
+    if (known) return known
+    const active = stack.get(file)
+    if (active !== undefined) {
+      low = Math.min(low, active)
+      return new Map()
     }
+    const record = index.files[file]
+    if (!record) return new Map()
+    const position = stack.size
+    stack.set(file, position)
+    const outer = low
+    low = Infinity
+    if (stats) stats.tables += 1
+
+    const table: ExportTable = new Map()
+    const fixed = new Set<string>()
+    const put = (name: string, found: Resolved[], overwrite: boolean): void => {
+      const have = table.get(name) ?? []
+      if (overwrite) {
+        table.set(name, found)
+        return
+      }
+      const merged = [...have]
+      for (const f of found) if (!merged.some((m) => sameResolved(m, f))) merged.push(f)
+      table.set(name, merged)
+    }
+    for (const e of record.exports) {
+      put(e.name, [{ symbol: { file, name: e.name } }], true)
+      fixed.add(e.name)
+    }
+    const named = new Set<string>()
+    for (const re of record.reExports) {
+      if (re.names === '*') continue
+      const target = record.resolved[re.specifier]
+      if (!target) continue
+      for (const n of re.names) {
+        if (fixed.has(n.exported)) continue
+        const found: Resolved[] =
+          n.imported === '*'
+            ? [{ module: target }]
+            : target.startsWith(NPM)
+              ? [{ symbol: { file: target, name: n.imported } }]
+              : (tableOf(target).get(n.imported) ?? [])
+        put(n.exported, found, !named.has(n.exported))
+        named.add(n.exported)
+      }
+    }
+    for (const re of record.reExports) {
+      if (re.names !== '*') continue
+      const target = record.resolved[re.specifier]
+      if (!target) continue
+      if (target.startsWith(NPM)) {
+        for (const name of depNames.get(target) ?? []) {
+          if (name !== 'default' && !fixed.has(name) && !named.has(name)) put(name, [{ symbol: { file: target, name } }], false)
+        }
+        continue
+      }
+      for (const [name, found] of tableOf(target)) {
+        if (name !== 'default' && !fixed.has(name) && !named.has(name)) put(name, found, false)
+      }
+    }
+
+    stack.delete(file)
+    // a table cut short by an ancestor still on the stack is incomplete: do not reuse it
+    if (low >= position) memo.set(file, table)
+    low = Math.min(outer, low >= position ? Infinity : low)
+    return table
   }
-  if (out.length > 0 || name === 'default') return out
-  for (const re of record.reExports) {
-    if (re.names !== '*') continue
-    const target = record.resolved[re.specifier]
-    if (target) out.push(...resolveName(index, depNames, target, name, true, seen))
-  }
-  return out
+
+  return (file: string, name: string): Resolved[] =>
+    file.startsWith(NPM) ? [{ symbol: { file, name } }] : (tableOf(file).get(name) ?? [])
 }
 
 interface Link {
@@ -83,8 +136,18 @@ const reExportLinks = (index: SymbolIndex): Map<string, Link[]> => {
   return links
 }
 
+// The target (the definition) comes first, then every other exporter sorted by file and name.
 export function exportersOf(index: SymbolIndex, target: SymbolTarget): SymbolTarget[] {
   const links = reExportLinks(index)
+  // `export *` never exports a name the file exports itself, locally or by an explicit re-export
+  const shadows = (file: string, name: string): boolean => {
+    const record = index.files[file]
+    return (
+      !!record &&
+      (record.exports.some((e) => e.name === name) ||
+        record.reExports.some((r) => r.names !== '*' && r.names.some((n) => n.exported === name)))
+    )
+  }
   // member === null: the state is the symbol itself; otherwise a namespace exposing `member`
   const seen = new Set<string>()
   const found = new Map<string, SymbolTarget>()
@@ -97,7 +160,7 @@ export function exportersOf(index: SymbolIndex, target: SymbolTarget): SymbolTar
     if (cur.member === null) found.set(keyOf(cur.file, cur.name), { file: cur.file, name: cur.name })
     for (const { file, re } of links.get(cur.file) ?? []) {
       if (re.names === '*') {
-        if (cur.name !== 'default') queue.push({ file, name: cur.name, member: cur.member })
+        if (cur.name !== 'default' && !shadows(file, cur.name)) queue.push({ file, name: cur.name, member: cur.member })
         continue
       }
       for (const n of re.names) {
@@ -112,7 +175,7 @@ export function exportersOf(index: SymbolIndex, target: SymbolTarget): SymbolTar
   return [{ file, name }, ...[...found.values()].sort(compareTargets)]
 }
 
-export function referenceMap(index: SymbolIndex): ReferenceMap {
+export function referenceMap(index: SymbolIndex, stats?: ReferenceStats): ReferenceMap {
   const depNames = dependencyNames(index)
   const sets = new Map<string, Set<string>>()
   const add = (symbol: SymbolTarget, from: string): void => {
@@ -121,8 +184,7 @@ export function referenceMap(index: SymbolIndex): ReferenceMap {
     set.add(from)
     sets.set(key, set)
   }
-  const resolve = (file: string, name: string, strict = false): Resolved[] =>
-    resolveName(index, depNames, file, name, strict, new Set())
+  const resolve = exportTables(index, depNames, stats)
 
   for (const record of Object.values(index.files)) {
     const members = new Map<string, string[]>()

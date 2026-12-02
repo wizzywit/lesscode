@@ -1,8 +1,11 @@
-import { posix } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import type { DependencyExports, SymbolIndex } from './build.ts'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, posix } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { type DependencyExports, type SymbolIndex, updateIndex } from './build.ts'
 import { extractFile } from './extract.ts'
-import { exportersOf, findExports, referenceMap, referencesTo } from './references.ts'
+import { type ReferenceStats, exportersOf, findExports, referenceMap, referencesTo } from './references.ts'
 import type { ExportedSymbol } from './types.ts'
 
 const packageOf = (spec: string): string => spec.split('/').slice(0, spec.startsWith('@') ? 2 : 1).join('/')
@@ -171,6 +174,84 @@ describe('referencesTo', () => {
   it('accepts a prebuilt map', () => {
     const index = build({ ...base, 'src/a.ts': "import { polygonArea } from './geo'\n" })
     expect(referencesTo(index, target, referenceMap(index))).toEqual(referencesTo(index, target))
+  })
+})
+
+describe('export * shadowing', () => {
+  it('does not report a file that declares the name itself as an exporter', () => {
+    const index = build({ ...base, 'src/m.ts': "export * from './geo'\nexport const polygonArea = 3\n" })
+    expect(exportersOf(index, target)).toEqual([target])
+    const renamed = build({ ...base, 'src/m.ts': "export * from './geo'\nexport { other as polygonArea } from './other'\n" })
+    expect(exportersOf(renamed, target)).toEqual([target])
+  })
+})
+
+describe('referenceMap cost', () => {
+  it('builds each module export table once on a deeply nested barrel', () => {
+    const sources: Record<string, string> = { 'src/geo.ts': 'export function polygonArea() {}\n' }
+    const LEVELS = 8
+    for (let l = 0; l < LEVELS; l++) {
+      const next = l === LEVELS - 1 ? "export * from '../geo'" : `export * from '../l${l + 1}/index'`
+      sources[`src/l${l}/index.ts`] = `${next}\nexport * from './a${l}'\nexport * from './b${l}'\n`
+      sources[`src/l${l}/a${l}.ts`] = `export const a${l} = 1\n`
+      sources[`src/l${l}/b${l}.ts`] = `export const b${l} = 1\n`
+    }
+    const modules = Object.keys(sources).length
+    for (let i = 0; i < 60; i++) sources[`src/use/u${i}.ts`] = "import { polygonArea, a3, b7 } from '../l0/index'\n"
+    const index = build(sources)
+    const stats: ReferenceStats = { tables: 0 }
+    const map = referenceMap(index, stats)
+    expect(stats.tables).toBe(modules)
+    expect(referencesTo(index, target, map)).toEqual(Array.from({ length: 60 }, (_, i) => `src/use/u${i}.ts`).sort())
+    expect(referencesTo(index, { file: 'src/l3/a3.ts', name: 'a3' }, map)).toHaveLength(60)
+  })
+
+  it('does not credit a barrel that re-exports an unindexed package', () => {
+    const index = build({ 'src/b.ts': "export * from 'react'\n", 'src/c.ts': "import { useThing } from './b'\n" })
+    expect([...referenceMap(index).keys()]).toEqual([])
+  })
+})
+
+describe('against updateIndex on a temp repo', () => {
+  let root = ''
+  afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+  it('resolves barrels, renames, namespaces and cycles on a real index', async () => {
+    root = mkdtempSync(join(tmpdir(), 'lesscode-refs-'))
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: root, env, stdio: 'pipe' })
+    git('init', '-q')
+    const files: Record<string, string> = {
+      ...base,
+      'src/a.ts': "import { polygonArea } from './geo'\npolygonArea(1)\n",
+      'src/index.ts': "export * from './geo'\n",
+      'src/b.ts': "import { polygonArea } from './index'\n",
+      'src/r.ts': "export { polygonArea as area } from './geo'\n",
+      'src/c.ts': "import { area } from './r'\n",
+      'src/d.ts': "import * as geo from './geo'\ngeo.polygonArea(p)\n",
+      'src/e.ts': "import * as geo from './geo'\ngeo.other(p)\n",
+      'src/ns.ts': "export * as geo from './geo'\n",
+      'src/f.ts': "import { geo } from './ns'\ngeo.polygonArea(p)\n",
+      'src/h.ts': "import { geo } from './ns'\ngeo.perimeterRatio(p)\n",
+      'src/x.ts': "export * from './y'\n",
+      'src/y.ts': "export * from './x'\n",
+      'src/g.ts': "import { polygonArea } from './other'\n",
+    }
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, path)), { recursive: true })
+      writeFileSync(join(root, path), text)
+    }
+    git('add', 'src')
+    git('commit', '-q', '-m', 'init')
+    const index = await updateIndex(root, { dependencies: false })
+    expect(referencesTo(index, target)).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts', 'src/f.ts', 'src/geo.ts'])
+    expect(exportersOf(index, target)).toEqual([
+      target,
+      { file: 'src/index.ts', name: 'polygonArea' },
+      { file: 'src/r.ts', name: 'area' },
+    ])
+    expect(referencesTo(index, target, referenceMap(index))).toEqual(referencesTo(index, target))
+    expect(findExports(index, 'polygonArea')).toEqual([target, { file: 'src/other.ts', name: 'polygonArea' }])
   })
 })
 
