@@ -58,6 +58,12 @@ function row(cells: string[]): string {
   return `| ${cells.join(' | ')} |`
 }
 
+/** Marks a held-out value that `bench rescore` computed from the saved patch. */
+const replayed = (text: string, r: RunResult): string => (r.rescore && text !== NA ? `${text}*` : text)
+
+const REPLAY_NOTE =
+  '`*` = held-out result computed by `bench rescore` from the saved patch (setup runs after the patch).'
+
 function resultCells(r: RunResult): string[] {
   const { metrics: m, agent } = r
   const lines = (c: { added: number; deleted: number } | undefined): string =>
@@ -67,7 +73,7 @@ function resultCells(r: RunResult): string[] {
     r.variant,
     status(r),
     yesNo(m.testsPassed),
-    yesNo(m.heldOutPassed ?? null),
+    replayed(yesNo(m.heldOutPassed ?? null), r),
     yesNo(m.testsPassedAtBase),
     lines(m.size?.source),
     num(sourceChanged(r)),
@@ -232,6 +238,7 @@ function render(header: string[], rows: string[], results: RunResult[], warnings
     '',
     ...table(header, rows),
     '',
+    ...(results.some((r) => r.rescore) ? [REPLAY_NOTE, ''] : []),
     ...perTask,
     '## Totals per variant',
     '',
@@ -287,7 +294,8 @@ function acrossRuns(results: RunResult[]): string[] {
   return [
     '## Per task, across runs',
     '',
-    'Per task, the medians use passing runs only (ok runs whose hidden tests passed); "(k excluded)" counts the other runs.',
+    'Per task, the medians use passing runs only. Passing runs: the ok runs whose hidden tests passed ' +
+      '(the full check, for runs without a held-out result). "(k excluded)" counts the other runs.',
     '',
     ...table(header, rows),
     '',
@@ -302,6 +310,7 @@ export function renderMultiRunReport(runs: { run: string; results: RunResult[] }
     throw new Error(`cannot report reference and agent runs together; reference runs: ${names.join(', ')}`)
   }
   const rows = runs.flatMap(({ run, results }) => results.map((r) => row([run, ...resultCells(r)])))
-  const warnings = runs.flatMap(({ run, results }) => versionWarning(results, run))
+  const note = all.length && all.every(isReference) ? [REFERENCE_NOTE, ''] : []
+  const warnings = [...note, ...runs.flatMap(({ run, results }) => versionWarning(results, run))]
   return render(['Run', ...RESULT_HEADER], rows, all, warnings, acrossRuns(all))
 }

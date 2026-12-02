@@ -127,6 +127,24 @@ describe('renderReport', () => {
     expect(md).toContain('| Median source lines changed | 30 | 20 (1 excluded) |')
   })
 
+  it('marks a replayed held-out result with * and explains the mark', () => {
+    const replayed = { ...result({ task: 'a', passed: false, hidden: true }), rescore: { at: '2026-12-02T00:00:00.000Z', harnessCommit: null } }
+    const md = renderReport([replayed, result({ task: 'b', passed: true, hidden: false })])
+    expect(md).toMatch(/\| a \| baseline \| ok \| no \| yes\* \|/)
+    expect(md).toMatch(/\| b \| baseline \| ok \| yes \| no \|/)
+    expect(md).toContain('`*` = held-out result computed by `bench rescore` from the saved patch (setup runs after the patch)')
+  })
+
+  it('marks no result with * when none was replayed', () => {
+    expect(renderReport([result({ hidden: true })])).not.toContain('`*`')
+  })
+
+  it('states the full-check fallback in the per-task footnote like the variant footnote', () => {
+    const md = renderMultiRunReport([{ run: 'r1', results: [result({ task: 'a' })] }])
+    expect(md).toContain('Passing runs: the ok runs whose hidden tests passed (the full check, for runs without a held-out result)')
+    expect(md.match(/the full check, for runs without a held-out result/g)).toHaveLength(2)
+  })
+
   it('shows the per-variant pass rate over all runs with a footnote', () => {
     const md = renderReport([result({ task: 'a', passed: true }), failed({ task: 'b' })])
     expect(md).toMatch(/Full-check pass rate \| 50% \|/)
@@ -379,7 +397,9 @@ describe('reference runs', () => {
   })
 
   it('still renders a multi-run report of reference runs only', () => {
-    expect(renderMultiRunReport([{ run: 'r1', results: [ref()] }, { run: 'r2', results: [ref()] }])).toContain('| r1 |')
+    const md = renderMultiRunReport([{ run: 'r1', results: [ref()] }, { run: 'r2', results: [ref()] }])
+    expect(md).toContain('| r1 |')
+    expect(md).toContain('Reference dry run')
   })
 })
 
