@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BenchConfig } from './config.ts'
 import { git, message } from './exec.ts'
-import { agentFailed, harnessCommit, heldOutFilterMatches, type RunResult, runHeldOutTests, runSetup } from './run.ts'
+import { addWarning, agentFailed, harnessCommit, heldOutFilterMatches, type RunResult, runHeldOutTests, runSetup } from './run.ts'
 import { type BenchTask, loadTasks } from './task.ts'
 import { overwriteHeldOut, prepareWorkspace } from './workspace.ts'
 
@@ -23,6 +23,17 @@ async function writeAtomically(file: string, text: string): Promise<void> {
   await rename(`${file}.tmp`, file)
 }
 
+/** Like the live run: a failed check is a warning, and a warning the result already has is not repeated. */
+async function addFilterWarnings(task: BenchTask, dir: string, result: RunResult): Promise<void> {
+  let warnings: string[]
+  try {
+    warnings = (await heldOutFilterMatches(task, dir)).map((path) => `held-out test filter also matches ${path}`)
+  } catch (err) {
+    warnings = [`held-out filter check failed: ${message(err)}`]
+  }
+  for (const warning of warnings) addWarning(result, warning)
+}
+
 /**
  * Replays the saved patch of one result in a fresh workspace and runs the task's held-out test
  * command. Setup runs after the patch is applied, so dependencies, generated clients and builds
@@ -35,9 +46,11 @@ async function rescoreOne(task: BenchTask | undefined, result: RunResult, stem: 
   if (result.metrics.heldOutPassed != null) return 'already has a held-out result'
   if (result.agentRan === false || NOT_REPLAYABLE.has(result.status)) return `status ${result.status}: nothing to replay`
 
+  let replayed = false
   if (agentFailed(result.agent)) {
     result.metrics.heldOutPassed = false
   } else {
+    replayed = true
     if (result.metrics.size === null) return 'the diff was not captured: nothing to replay'
     const patch = await readFile(`${stem}.patch`, 'utf8')
     const { dir, home } = await prepareWorkspace(task, root)
@@ -51,7 +64,7 @@ async function rescoreOne(task: BenchTask | undefined, result: RunResult, stem: 
       if (task.setup) await runSetup(task.setup, dir)
       if (result.variantSetup) await runSetup(result.variantSetup, dir)
       await overwriteHeldOut(dir, task)
-      for (const path of await heldOutFilterMatches(task, dir)) result.warnings.push(`held-out test filter also matches ${path}`)
+      await addFilterWarnings(task, dir, result)
       await runHeldOutTests(task, dir, runDir, result, patch)
     } catch (err) {
       throw new Error(`${message(err)} (workspace kept: ${dir})`)
@@ -59,7 +72,7 @@ async function rescoreOne(task: BenchTask | undefined, result: RunResult, stem: 
     result.infraRetries = infraRetries
     await rm(home, { recursive: true, force: true })
   }
-  result.rescore = { at: new Date().toISOString(), harnessCommit: await harnessCommit() }
+  result.rescore = { at: new Date().toISOString(), harnessCommit: await harnessCommit(), replayed }
   await writeAtomically(`${stem}.json`, JSON.stringify(result, null, 2) + '\n')
   return null
 }

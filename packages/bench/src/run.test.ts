@@ -1062,6 +1062,24 @@ describe('open items', () => {
     expect(result.status).toBe('ok')
   })
 
+  it('warns about a base-run file whose path names a held-out test', async () => {
+    await writeHeldOutTask('t36', { 'tests/zebra.sh': 'true\n' }, { test: 'echo unrelated > zebra-report.txt' })
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't36', variant: 'a' }), 't36.a.json')
+    expect(result.warnings).toContain('base test run left a file that names a held-out test: zebra-report.txt')
+  })
+
+  it('goes on with an ok run when the base test run leaves a directory the scan cannot read', async () => {
+    config.keepWorkspaces = true
+    await writeHeldOutTask('t37', { 'tests/zebra.sh': 'true\n' }, { test: 'mkdir locked && chmod 000 locked' })
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't37', variant: 'a' }), 't37.a.json')
+    await chmod(join(result.workspace!, 'locked'), 0o755)
+    expect(result.status).toBe('ok')
+    expect(result.errors).toEqual([])
+    expect(result.agentRan).toBe(true)
+  })
+
   it('does not warn about base-run files for a task without held-out files', async () => {
     await writeTask('t32', { test: 'echo "ran zebra.sh" > report.txt' }, commit, join(base, 'repo'))
     config.agent = { command: [process.execPath, FAKE, 'edit'] }

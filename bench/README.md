@@ -49,7 +49,7 @@ A task's `test` must fail at the pinned commit with its held-out tests applied, 
 
 The harness applies the held-out files for the base test run, puts those paths back to their base content (or deletes them) before the agent starts, and writes them again over whatever the agent left there before the final test run. What the agent writes at a held-out path is not counted in its size, and a warning names the path. A task whose held-out tests already pass at base gets the warning "held-out tests already pass at base: task is not fail-to-pass", and the report counts only fail-to-pass tasks in "Tasks with fail-to-pass tests".
 
-Two more warnings help check a task: "base test run left a file that names a held-out test: <path>" for each file the base test run wrote that contains the name of a held-out file (the agent can read it), and "held-out test filter also matches <path>" when a file the agent added has a held-out path inside its own path, so the `heldOutTest` filter, a substring match, runs it too.
+Two more warnings help check a task: "base test run left a file that names a held-out test: <path>" for each file the base test run wrote that has a path or content that contains the name of a held-out file without its extension (the agent can read it; a file the scan cannot read is skipped), and "held-out test filter also matches <path>" when a file in the workspace, already in the repo or added by the agent (git-ignored files are not listed), has a held-out path inside its own path, so the `heldOutTest` filter, a substring match, runs it too.
 
 Rules for held-out tests, because the agent works in the same workspace the base test run used:
 

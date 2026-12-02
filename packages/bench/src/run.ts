@@ -73,8 +73,8 @@ export interface RunResult {
   warnings: string[]
   /** Errors from the harness itself: workspace, setup and measurement failures. */
   errors: string[]
-  /** Set when the held-out result was added later by replaying the saved patch (`bench rescore`). */
-  rescore?: { at: string; harnessCommit: string | null }
+  /** Set when the held-out result was added later by `bench rescore`; `replayed`: from a replay of the saved patch, not a failed agent. */
+  rescore?: { at: string; harnessCommit: string | null; replayed: boolean }
 }
 
 const TEST_CACHES = ['node_modules/.vite/vitest', 'node_modules/.vitest', 'node_modules/.cache/jest', '.jest-cache']
@@ -114,26 +114,38 @@ const LEAK_SCAN_MAX_BYTES = 8 * 1024 * 1024
 
 /**
  * Files the base test run wrote or changed (modified at or after `since`, outside `.git` and
- * `node_modules`) whose content names a held-out test file by its name without extension. The
+ * `node_modules`) whose path or content names a held-out test file by its name without extension. The
  * agent can read them. Held-out files themselves are skipped.
  */
 export async function baseRunLeaks(dir: string, since: number, heldOut: string[]): Promise<string[]> {
   const names = [...new Set(heldOut.map((p) => parse(p).name).filter(Boolean))]
   const own = new Set(heldOut)
   const leaks: string[] = []
+  // An entry the scan cannot read or stat is skipped: the scan only warns and must never stop a run.
   const walk = async (current: string): Promise<void> => {
-    for (const entry of await readdir(current, { withFileTypes: true })) {
+    let entries
+    try {
+      entries = await readdir(current, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
       if (entry.name === '.git' || entry.name === 'node_modules') continue
       const path = join(current, entry.name)
       if (entry.isDirectory()) {
         await walk(path)
         continue
       }
-      if (!entry.isFile() || own.has(relative(dir, path).split(sep).join('/'))) continue
-      const info = await stat(path)
-      if (info.mtimeMs < since || info.size > LEAK_SCAN_MAX_BYTES) continue
-      const text = (await readFile(path)).toString('latin1')
-      if (names.some((name) => text.includes(name))) leaks.push(relative(dir, path).split(sep).join('/'))
+      const rel = relative(dir, path).split(sep).join('/')
+      if (!entry.isFile() || own.has(rel)) continue
+      try {
+        const info = await stat(path)
+        if (info.mtimeMs < since || info.size > LEAK_SCAN_MAX_BYTES) continue
+        const text = names.some((name) => rel.includes(name)) ? null : (await readFile(path)).toString('latin1')
+        if (text === null || names.some((name) => text.includes(name))) leaks.push(rel)
+      } catch {
+        continue
+      }
     }
   }
   await walk(dir)
@@ -193,6 +205,11 @@ async function runTestsRetrying(cmd: string, cwd: string): Promise<CheckedTests>
   }
 }
 
+/** Adds a warning the result does not have yet; a rescore runs the held-out checks again. */
+export function addWarning(result: RunResult, warning: string): void {
+  if (!result.warnings.includes(warning)) result.warnings.push(warning)
+}
+
 const LOG_LIMIT_BYTES = 1024 * 1024
 
 /** Writes a test log, keeping its last megabyte when it is longer. */
@@ -232,10 +249,10 @@ export async function runHeldOutTests(task: BenchTask, dir: string, runDir: stri
   result.tests.heldOut = hidden.records
   if (hidden.infraError && hasInfraPattern(patch)) {
     result.metrics.heldOutPassed = false
-    result.warnings.push("infra pattern found in the agent's patch; held-out result treated as a failure")
+    addWarning(result, "infra pattern found in the agent's patch; held-out result treated as a failure")
   } else if (hidden.infraError) {
     result.metrics.heldOutPassed = null
-    result.warnings.push('the held-out test run failed with a container or Docker error twice: no held-out result')
+    addWarning(result, 'the held-out test run failed with a container or Docker error twice: no held-out result')
   } else {
     result.metrics.heldOutPassed = !agentFailed(result.agent) && hidden.passed
   }
@@ -403,8 +420,13 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   if (cacheWarnings === undefined) return stop('measure-error', 'could not clear the test-runner caches before the agent')
   result.warnings.push(...cacheWarnings)
   if (task.heldOut?.length) {
-    const leaks = await attempt(() => baseRunLeaks(dir, baseStarted, task.heldOut!))
-    for (const path of leaks ?? []) result.warnings.push(`base test run left a file that names a held-out test: ${path}`)
+    try {
+      for (const path of await baseRunLeaks(dir, baseStarted, task.heldOut)) {
+        result.warnings.push(`base test run left a file that names a held-out test: ${path}`)
+      }
+    } catch (err) {
+      result.warnings.push(`leak scan incomplete: ${message(err)}`)
+    }
   }
   if ((await attempt(() => restorePaths(dir, heldOutBase))) === undefined) {
     return stop('measure-error', 'could not remove the held-out files before the agent')

@@ -59,7 +59,7 @@ function row(cells: string[]): string {
 }
 
 /** Marks a held-out value that `bench rescore` computed from the saved patch. */
-const replayed = (text: string, r: RunResult): string => (r.rescore && text !== NA ? `${text}*` : text)
+const replayed = (text: string, r: RunResult): string => (r.rescore?.replayed === true && text !== NA ? `${text}*` : text)
 
 const REPLAY_NOTE =
   '`*` = held-out result computed by `bench rescore` from the saved patch (setup runs after the patch).'
@@ -238,7 +238,7 @@ function render(header: string[], rows: string[], results: RunResult[], warnings
     '',
     ...table(header, rows),
     '',
-    ...(results.some((r) => r.rescore) ? [REPLAY_NOTE, ''] : []),
+    ...(results.some((r) => r.rescore?.replayed === true) ? [REPLAY_NOTE, ''] : []),
     ...perTask,
     '## Totals per variant',
     '',

@@ -83,7 +83,7 @@ describe('rescoreRun', () => {
     const after = await read(dir, 't1.a.json')
     expect(after.metrics.heldOutPassed).toBe(true)
     expect(after.tests.heldOut).toEqual([{ exitCode: 0, timedOut: false, durationMs: expect.any(Number), infra: false }])
-    expect(after.rescore).toEqual({ at: expect.any(String), harnessCommit: before.harnessCommit })
+    expect(after.rescore).toEqual({ at: expect.any(String), harnessCommit: before.harnessCommit, replayed: true })
     expect({ ...after.metrics, heldOutPassed: null }).toEqual(before.metrics)
     expect(await readFile(join(dir, 't1.a.held-out-test.log'), 'utf8')).toContain('replayed')
     expect(await readdir(join(base, 'ws', 'pcb-ws'))).toEqual([])
@@ -176,5 +176,29 @@ describe('rescoreRun', () => {
     const summary = await rescoreRun(config, dir)
     expect(summary.failed).toEqual([expect.stringMatching(/^broken\.a\.json: /)])
     expect(summary.rescored).toEqual(['t12.a'])
+  })
+
+  it('records whether the held-out result came from a replay', async () => {
+    const replayedDir = await oldRun('t13', 'edit', 'sh check.sh')
+    await rescoreRun(config, replayedDir)
+    expect((await read(replayedDir, 't13.a.json')).rescore?.replayed).toBe(true)
+    const failedDir = await oldRun('t14', 'crash', 'sh check.sh')
+    await rescoreRun(config, failedDir)
+    const failed = await read(failedDir, 't14.a.json')
+    expect(failed.metrics.heldOutPassed).toBe(false)
+    expect(failed.rescore?.replayed).toBe(false)
+  })
+
+  it('does not repeat a filter warning the result already has', async () => {
+    await writeTask('t15', { heldOutTest: 'sh check.sh' })
+    config.agent = { command: [process.execPath, FAKE, 'edit-near', 'check.sh'] }
+    const dir = await runBench(config, { task: 't15' })
+    const first = await read(dir, 't15.a.json')
+    expect(first.warnings).toContain('held-out test filter also matches check.shx')
+    first.metrics.heldOutPassed = null
+    await writeFile(join(dir, 't15.a.json'), JSON.stringify(first))
+    await rescoreRun(config, dir)
+    const after = await read(dir, 't15.a.json')
+    expect(after.warnings.filter((w) => w === 'held-out test filter also matches check.shx')).toHaveLength(1)
   })
 })

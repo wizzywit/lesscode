@@ -128,11 +128,18 @@ describe('renderReport', () => {
   })
 
   it('marks a replayed held-out result with * and explains the mark', () => {
-    const replayed = { ...result({ task: 'a', passed: false, hidden: true }), rescore: { at: '2026-12-02T00:00:00.000Z', harnessCommit: null } }
+    const replayed = { ...result({ task: 'a', passed: false, hidden: true }), rescore: { at: '2026-12-02T00:00:00.000Z', harnessCommit: null, replayed: true } }
     const md = renderReport([replayed, result({ task: 'b', passed: true, hidden: false })])
     expect(md).toMatch(/\| a \| baseline \| ok \| no \| yes\* \|/)
     expect(md).toMatch(/\| b \| baseline \| ok \| yes \| no \|/)
     expect(md).toContain('`*` = held-out result computed by `bench rescore` from the saved patch (setup runs after the patch)')
+  })
+
+  it('leaves a rescored value without a replay unmarked', () => {
+    const notReplayed = { ...result({ task: 'a', passed: false, hidden: false }), rescore: { at: '2026-12-02T00:00:00.000Z', harnessCommit: null, replayed: false } }
+    const md = renderReport([notReplayed])
+    expect(md).toMatch(/\| a \| baseline \| ok \| no \| no \|/)
+    expect(md).not.toContain('`*`')
   })
 
   it('marks no result with * when none was replayed', () => {
