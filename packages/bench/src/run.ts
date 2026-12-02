@@ -80,7 +80,7 @@ export interface RunResult {
   rescore?: { at: string; harnessCommit: string | null; harnessDirty: boolean | null; replayed: boolean }
 }
 
-const TEST_CACHES = ['node_modules/.vite/vitest', 'node_modules/.vitest', 'node_modules/.cache/jest', '.jest-cache']
+const TEST_CACHES = ['node_modules/.vite/vitest', 'node_modules/.vite/results.json', 'node_modules/.vitest', 'node_modules/.cache/jest', '.jest-cache']
 
 /** Test runners record the test paths they ran; the agent must not read them. Returns warnings for skipped paths. */
 async function clearTestCaches(dir: string): Promise<string[]> {

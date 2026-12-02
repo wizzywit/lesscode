@@ -47,10 +47,24 @@ describe('bench.config.json', () => {
     const raw: unknown = JSON.parse(await readFile(new URL('../../../bench.config.json', import.meta.url), 'utf8'))
     const config = parseBenchConfig(raw)
     expect(config.model).toBe('claude-sonnet-5-5')
-    expect(config.agent.command).toEqual([
-      'claude', '-p', '--output-format', 'json', '--permission-mode', 'acceptEdits',
-      '--disallowedTools', 'WebFetch,WebSearch',
-      '--setting-sources', 'project,local', '--strict-mcp-config', '--no-session-persistence',
-    ])
+    const command = config.agent.command
+    const value = (flag: string): string | undefined => command[command.indexOf(flag) + 1]
+    expect(command.slice(0, 6)).toEqual(['claude', '-p', '--output-format', 'json', '--permission-mode', 'acceptEdits'])
+    expect(value('--disallowedTools')).toBe('WebFetch,WebSearch')
+    expect(value('--setting-sources')).toBe('project,local')
+    expect(command).toContain('--strict-mcp-config')
+    expect(command).toContain('--no-session-persistence')
+    expect(command.join(' ')).not.toMatch(/bypassPermissions|dangerously/)
+  })
+
+  it('lets the agent run the tasks\' checks and nothing broader', async () => {
+    const raw: unknown = JSON.parse(await readFile(new URL('../../../bench.config.json', import.meta.url), 'utf8'))
+    const command = parseBenchConfig(raw).agent.command
+    const allowed = command[command.indexOf('--allowedTools') + 1].split(',')
+    for (const rule of ['Bash(yarn vitest:*)', 'Bash(yarn test:typecheck)', 'Bash(pnpm vitest:*)', 'Bash(pnpm --filter:*)', 'Bash(pnpm exec tsc:*)', 'Bash(pnpm exec depcruise:*)']) {
+      expect(allowed).toContain(rule)
+    }
+    expect(allowed.filter((r) => /^Bash\((cat|curl|node|sh|bash|npm|pnpm exec|pnpm dlx|npx)(:\*)?\)$/.test(r))).toEqual([])
+    expect(allowed).not.toContain('Bash')
   })
 })

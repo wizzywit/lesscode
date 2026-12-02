@@ -594,6 +594,17 @@ describe('runBench', () => {
     expect(patch).toContain('sawCache = false')
   })
 
+  it('clears the vitest results file kept directly in node_modules/.vite', async () => {
+    await writeHeldOutTask(
+      't11r',
+      { 'tests/check.sh': 'mkdir -p node_modules/.vite && echo check.sh > node_modules/.vite/results.json\nexit 1\n' },
+      { test: 'sh tests/check.sh' },
+    )
+    config.agent = { command: [process.execPath, FAKE, 'probe-root-cache'] }
+    const dir = await runBench(config, { task: 't11r', variant: 'a' })
+    expect(await readFile(join(dir, 't11r.a.patch'), 'utf8')).toContain('sawCache = false')
+  })
+
   it('stops before the agent when the test caches cannot be cleared', async () => {
     config.keepWorkspaces = true
     await writeHeldOutTask(

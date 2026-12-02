@@ -130,6 +130,8 @@ if (mode === 'json') {
   writeFileSync('agent-out.ts', `export const saw = ${existsSync('tests')}\n`)
   mkdirSync('tests', { recursive: true })
   writeFileSync('tests/check.sh', 'exit 1\n')
+} else if (mode === 'probe-root-cache') {
+  writeFileSync('agent-out.ts', `export const sawCache = ${existsSync('node_modules/.vite/results.json')}\n`)
 } else if (mode === 'probe-cache') {
   writeFileSync('agent-out.ts', `export const sawCache = ${existsSync('node_modules/.vite/vitest/x/results.json')}\n`)
 } else if (mode === 'lock-held-out') {
