@@ -112,11 +112,14 @@ async function clearTestCaches(dir: string): Promise<string[]> {
 }
 
 const LEAK_SCAN_MAX_BYTES = 8 * 1024 * 1024
+/** The only folders of the root `node_modules` the leak scan enters: tool caches that the cache clearing leaves in place. */
+const LEAK_SCAN_NODE_MODULES = ['.cache', '.tmp', '.vite']
 
 /**
- * Files the base test run wrote or changed (modified at or after `since`, outside `.git` and
- * `node_modules`) whose path or content names a held-out test file by its name without extension. The
- * agent can read them. Held-out files themselves are skipped.
+ * Files the base test run wrote or changed (modified at or after `since`, outside `.git`, and
+ * outside `node_modules` except its `.cache`, `.tmp` and `.vite` folders) whose path or content
+ * names a held-out test file by its name without extension. The agent can read them. Held-out
+ * files themselves are skipped.
  */
 export async function baseRunLeaks(dir: string, since: number, heldOut: string[]): Promise<string[]> {
   const names = [...new Set(heldOut.map((p) => parse(p).name).filter(Boolean))]
@@ -150,6 +153,7 @@ export async function baseRunLeaks(dir: string, since: number, heldOut: string[]
     }
   }
   await walk(dir)
+  for (const folder of LEAK_SCAN_NODE_MODULES) await walk(join(dir, 'node_modules', folder))
   return leaks.sort()
 }
 

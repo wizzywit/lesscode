@@ -1137,6 +1137,28 @@ describe('open items', () => {
     expect(result.warnings).toContain('base test run left a file that names a held-out test: zebra-report.txt')
   })
 
+  it('scans the node_modules cache folders the cache clearing leaves, and no other node_modules folder', async () => {
+    await writeHeldOutTask(
+      't38',
+      { 'tests/zebra.sh': 'true\n' },
+      {
+        test:
+          'mkdir -p node_modules/.cache/other node_modules/.vite/other node_modules/.tmp node_modules/pkg ' +
+          '&& echo "ran zebra.sh" > node_modules/.cache/other/x ' +
+          '&& echo "ran zebra.sh" > node_modules/.vite/other/y ' +
+          '&& echo "ran zebra.sh" > node_modules/.tmp/z ' +
+          '&& echo "ran zebra.sh" > node_modules/pkg/w',
+      },
+    )
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't38', variant: 'a' }), 't38.a.json')
+    const leaks = result.warnings.filter((w) => w.startsWith('base test run left a file'))
+    expect(leaks.map((w) => w.split(': ')[1]).sort()).toEqual([
+      'node_modules/.cache/other/x', 'node_modules/.tmp/z', 'node_modules/.vite/other/y',
+    ])
+    expect(result.status).toBe('ok')
+  })
+
   it('goes on with an ok run when the base test run leaves a directory the scan cannot read', async () => {
     config.keepWorkspaces = true
     await writeHeldOutTask('t37', { 'tests/zebra.sh': 'true\n' }, { test: 'mkdir locked && chmod 000 locked' })
