@@ -41,3 +41,7 @@ Setup is now `pnpm install --frozen-lockfile && DATABASE_URL=postgresql://localh
 | base test with held-out | rc 1: 1 file failed, 4 tests failed, 30 passed | stops at vitest |
 | reference test (vitest + tsc) | rc 0: 6 files, 34 tests passed, tsc clean | 21 s |
 | tsc alone on reference + held-out | 0 errors | 12 s |
+
+## Changed after the baseline
+
+The literal branch of `search-text.test.ts` accepted the raw search text for any SQL. It now accepts a parameter that equals the search text only when the SQL also compares it literally and case-insensitively: `strpos(` or `position(` somewhere, `lower(`/`upper(` on that parameter (or the text lowercased before it is passed), and the parameter not inside a `like`/`ilike`. Before, a patch that passed the raw text to `ilike {{search}}` passed although `%` and `_` stayed wildcards (and "anywhere in the value" was lost), and so did a case-sensitive `strpos`. The `%...%` branch with every wildcard escaped is unchanged, so the three baseline patches (all `%${escapeLikeValue(search)}%` with `ilike`) are unaffected. The full-check results of the 3 baseline rounds used the old held-out file; hidden-test results are computed by `bench rescore` with the new one. The edit was written without a workspace run: validate with `bench run --reference --task umami-001`, and check that a patch that keeps `ilike` with the raw text fails.

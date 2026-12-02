@@ -52,7 +52,8 @@ async function load(mode: Mode, path: string) {
 
 // The search may be compared with (i)like, or literally (strpos, position). Each query
 // parameter that carries the search text must match exactly that text: either the text
-// itself, or a %...% pattern in which every wildcard is escaped.
+// itself, compared literally and case-insensitively, or a %...% pattern in which every
+// wildcard is escaped.
 function decodePattern(value: string, escapeChar: string) {
   if (!value.startsWith('%') || !value.endsWith('%') || value.length < 2) {
     return null;
@@ -77,17 +78,29 @@ function decodePattern(value: string, escapeChar: string) {
   return text;
 }
 
+// A parameter that carries the raw text is a literal comparison only when the SQL does not feed it
+// to like/ilike (where % and _ stay wildcards) and compares it with strpos/position after folding
+// the case: lower()/upper() on the parameter, or the text lowercased before it was passed.
+function comparesLiterally(sql: string, name: string, value: string, search: string) {
+  const param = `\\{\\{\\s*${name}\\b`;
+  const wildcard = new RegExp(`\\bi?like\\b[^{}]{0,80}${param}`, 'i');
+  const folded = new RegExp(`\\b(lower|upper)\\s*\\(\\s*${param}`, 'i').test(sql);
+  const loweredBefore = value !== search && /\blower\s*\(/i.test(sql);
+
+  return /\b(strpos|position)\s*\(/i.test(sql) && !wildcard.test(sql) && (folded || loweredBefore);
+}
+
 function expectLiteralSearch(sql: string, params: Record<string, any>, search: string, core: string) {
   const names = [...new Set([...sql.matchAll(/\{\{\s*(\w+)/g)].map(m => m[1]))];
   const values = names
-    .map(name => params[name])
-    .filter(value => typeof value === 'string' && value.toLowerCase().includes(core));
+    .map(name => ({ name, value: params[name] }))
+    .filter(({ value }) => typeof value === 'string' && value.toLowerCase().includes(core));
   const escapeChar = sql.match(/escape\s+'(.)'/i)?.[1] ?? '\\';
 
   expect(values.length).toBeGreaterThan(0);
 
-  for (const value of values) {
-    const literal = value.toLowerCase() === search.toLowerCase();
+  for (const { name, value } of values) {
+    const literal = value.toLowerCase() === search.toLowerCase() && comparesLiterally(sql, name, value, search);
     const decoded = decodePattern(value, escapeChar);
 
     expect(literal || decoded?.toLowerCase() === search.toLowerCase(), value).toBe(true);
