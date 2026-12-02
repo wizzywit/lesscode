@@ -46,7 +46,8 @@ async function rescoreOne(task: BenchTask | undefined, result: RunResult, stem: 
   const failedAgent = agentFailed(result.agent)
   const needHeldOut = !!task?.heldOutTest && result.metrics.heldOutPassed == null
   const needIndex = !!task && !failedAgent && result.metrics.reuseHitsIndexed == null
-  if (!task || (!needHeldOut && !needIndex)) return 'nothing to add'
+  if (!task) return 'the task is not in the tasks folder'
+  if (!needHeldOut && !needIndex) return 'nothing to add'
   if (result.agentRan === false || NOT_REPLAYABLE.has(result.status)) return `status ${result.status}: nothing to replay`
 
   let replayed = false

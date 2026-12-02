@@ -295,6 +295,17 @@ describe('runBench', () => {
     expect(await readdir(result.workspace!)).not.toContain('symbols-base.json')
   })
 
+  it('leaves the index reuse null for a failed agent, as rescore does', async () => {
+    vi.mocked(updateIndex).mockClear()
+    config.agent = { command: [process.execPath, FAKE, 'crash'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.status).toBe('agent-failed')
+    expect(result.metrics.reuseHits).not.toBeNull()
+    expect(result.metrics.reuseHitsIndexed).toBeNull()
+    expect(result.metrics.reuseWrapped).toBeNull()
+    expect(vi.mocked(updateIndex)).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves the index reuse null with a warning when the base index fails, without changing the status', async () => {
     vi.mocked(updateIndex).mockClear()
     vi.mocked(updateIndex).mockRejectedValueOnce(new Error('index boom'))

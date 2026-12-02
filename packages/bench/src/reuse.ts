@@ -3,6 +3,9 @@ import { message } from './exec.ts'
 import { CODE_FILE, parsePatch, REFERENCE } from './metrics.ts'
 import type { BenchTask } from './task.ts'
 
+/** The start of the warning a failed index build leaves. */
+export const INDEX_WARNING = 'index reuse failed: '
+
 const same = (a: SymbolTarget, b: SymbolTarget): boolean => a.file === b.file && a.name === b.name
 
 /** The source code files of a patch, in patch order, and their added lines. */
@@ -41,8 +44,16 @@ export function indexedReuse(
       const targets: SymbolTarget[] = record.exports
         .filter((e) => (e.localName ?? e.name) === local)
         .map((e) => ({ file: from, name: e.name }))
+      // an import counts only for the export the index resolves it to: `from` must reference it
+      const imported: string[] = []
       for (const imp of record.imports) {
-        for (const n of imp.names) if (n.local === local) targets.push(...findExports(finalIndex, n.imported))
+        for (const n of imp.names) if (n.local === local) imported.push(n.imported)
+        if (imp.namespace === local) {
+          for (const use of record.memberUses) if (use.startsWith(`${local}.`)) imported.push(use.slice(local.length + 1))
+        }
+      }
+      for (const name of imported) {
+        targets.push(...findExports(finalIndex, name).filter((t) => referencesTo(finalIndex, t, finalMap).includes(from)))
       }
       return targets.some(
         (t) => !findExports(baseIndex, t.name).some((b) => same(b, t)) && referencesTo(finalIndex, t, finalMap).some((f) => others.includes(f)),
@@ -79,6 +90,6 @@ export async function measureIndexedReuse(args: {
     const { changed, addedLines } = reuseInputs(args.patch)
     return { ...indexedReuse(args.baseIndex, finalIndex, changed, args.expected, addedLines), warning: null }
   } catch (err) {
-    return { hits: null, wrapped: null, warning: `index reuse failed: ${message(err)}` }
+    return { hits: null, wrapped: null, warning: `${INDEX_WARNING}${message(err)}` }
   }
 }

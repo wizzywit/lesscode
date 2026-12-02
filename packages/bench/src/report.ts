@@ -281,6 +281,12 @@ export function renderReport(results: RunResult[]): string {
   return render(RESULT_HEADER, results.map((r) => row(resultCells(r))), results, [...note, ...versionWarning(results), ...dirtyWarning(results)])
 }
 
+/** The index reuse when every run the per-task hit rate counts has it, else the proxy. */
+function perTaskReuse(runs: RunResult[]): (r: RunResult) => number | null {
+  const counted = runs.filter((r) => inScope(r, 'passing'))
+  return counted.length && counted.every((r) => indexReuse(r) !== null) ? indexReuse : proxyReuse
+}
+
 function acrossRuns(results: RunResult[]): string[] {
   const rows: string[] = []
   for (const task of unique(results.map((r) => r.taskId))) {
@@ -297,7 +303,7 @@ function acrossRuns(results: RunResult[]): string[] {
         String(runs.filter((r) => inScope(r, 'passing')).length),
         medianOf(runs, sourceChanged, 'passing'),
         medianOf(runs, (r) => r.metrics.duplicatedBlocksAdded, 'passing'),
-        reuseOf(runs, 'passing', runs.every((r) => indexReuse(r) !== null) ? indexReuse : proxyReuse, true),
+        reuseOf(runs, 'passing', perTaskReuse(runs), true),
         medianOf(runs, (r) => r.agent.costUsd, 'passing', usd),
       ]))
     }
@@ -311,7 +317,7 @@ function acrossRuns(results: RunResult[]): string[] {
     '',
     'Per task, the medians use passing runs only. Passing runs: the ok runs whose hidden tests passed ' +
       '(the full check, for runs without a held-out result). "(k excluded)" counts the other runs. ' +
-      'Reuse hit rate uses the index reuse when every run of the task and variant has it, else the proxy.',
+      'Reuse hit rate uses the index reuse when every run it counts (the passing runs of the task and variant) has it, else the proxy.',
     '',
     ...table(header, rows),
     '',

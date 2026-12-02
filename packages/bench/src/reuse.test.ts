@@ -86,6 +86,57 @@ describe('indexedReuse', () => {
     expect(indexedReuse(base, final, ['src/geo.ts', 'src/app.ts'], expected, '')).toEqual({ hits: 1, wrapped: 1 })
   })
 
+  it('does not count a wrap whose new export no other changed file uses', async () => {
+    const base = await indexOf(BASE)
+    const final = await indexOf({
+      ...BASE,
+      'src/geo.ts':
+        'export function computeArea(p: Point[]): number { return 0 }\n' +
+        'export function polygonArea(p: Point[]): number { return computeArea(p) }\n',
+    })
+    expect(indexedReuse(base, final, ['src/geo.ts', 'src/app.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0 })
+  })
+
+  it('does not count a wrap around an export that already existed', async () => {
+    const geo =
+      'export function computeArea(p: Point[]): number { return 0 }\n' +
+      'export function polygonArea(p: Point[]): number { return 0 }\n'
+    const base = await indexOf({ ...BASE, 'src/geo.ts': geo })
+    const final = await indexOf({
+      ...BASE,
+      'src/geo.ts':
+        'export function computeArea(p: Point[]): number { return 0 }\n' +
+        'export function polygonArea(p: Point[]): number { return computeArea(p) }\n',
+      'src/app.ts': "import { computeArea } from './geo'\nexport const run = () => computeArea([])\n",
+    })
+    expect(indexedReuse(base, final, ['src/geo.ts', 'src/app.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0 })
+  })
+
+  it('resolves a wrapped import through the module it comes from, not by name', async () => {
+    const base = await indexOf(BASE)
+    const final = await indexOf({
+      ...BASE,
+      'src/impl.ts': 'export function computeArea(p: Point[]): number { return 0 }\n',
+      'src/fake.ts': 'export function computeArea(p: Point[]): number { return 1 }\n',
+      'src/geo.ts': "import { computeArea } from './impl'\nexport function polygonArea(p: Point[]): number { return computeArea(p) }\n",
+      'src/app.ts': "import { computeArea } from './fake'\nexport const run = () => computeArea([])\n",
+    })
+    const changed = ['src/geo.ts', 'src/impl.ts', 'src/fake.ts', 'src/app.ts']
+    expect(indexedReuse(base, final, changed, expected, '')).toEqual({ hits: 0, wrapped: 0 })
+  })
+
+  it('counts a wrap around a namespace import member', async () => {
+    const base = await indexOf(BASE)
+    const final = await indexOf({
+      ...BASE,
+      'src/impl.ts': 'export function computeArea(p: Point[]): number { return 0 }\n',
+      'src/geo.ts': "import * as impl from './impl'\nexport function polygonArea(p: Point[]): number { return impl.computeArea(p) }\n",
+      'src/app.ts': "import { computeArea } from './impl'\nexport const run = () => computeArea([])\n",
+    })
+    const changed = ['src/geo.ts', 'src/impl.ts', 'src/app.ts']
+    expect(indexedReuse(base, final, changed, expected, '')).toEqual({ hits: 1, wrapped: 1 })
+  })
+
   it('counts a platform alternative named on an added line', async () => {
     const base = await indexOf(BASE)
     const final = await indexOf(BASE)

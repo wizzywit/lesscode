@@ -13,7 +13,7 @@ import { ignoredChanges, ignoredWarnings } from './ignored.ts'
 import {
   countClones, diffWarnings, hasInfraPattern, isInfraFailure, reuseHits, type RunMetrics, runTests, type TestRun,
 } from './metrics.ts'
-import { measureIndexedReuse } from './reuse.ts'
+import { INDEX_WARNING, measureIndexedReuse } from './reuse.ts'
 import { type BenchTask, loadTasks } from './task.ts'
 import {
   applyHeldOut, captureDiff, guardGitConfig, guardGitInfo, overwriteHeldOut, prepareWorkspace, restorePaths, type SavedPaths, snapshotTree,
@@ -374,12 +374,15 @@ export async function buildBaseIndex(dir: string, cacheFile: string, result: Run
   try {
     return await updateIndex(dir, { cacheFile })
   } catch (err) {
-    addWarning(result, `index reuse failed: ${message(err)}`)
+    addWarning(result, `${INDEX_WARNING}${message(err)}`)
     return null
   }
 }
 
-/** Builds the final index incrementally from the base cache and records the index reuse. */
+/**
+ * Builds the final index incrementally from the base cache and records the index reuse, replacing
+ * the warning of an earlier failed attempt.
+ */
 export async function measureReuse(
   baseIndex: SymbolIndex, dir: string, home: string, patch: string, task: BenchTask, result: RunResult,
 ): Promise<void> {
@@ -388,6 +391,7 @@ export async function measureReuse(
   const reuse = await measureIndexedReuse({ baseIndex, dir, cacheFile: caches.final, patch, expected: task.expectedReuse })
   result.metrics.reuseHitsIndexed = reuse.hits
   result.metrics.reuseWrapped = reuse.wrapped
+  result.warnings = result.warnings.filter((w) => !w.startsWith(INDEX_WARNING))
   if (reuse.warning) addWarning(result, reuse.warning)
 }
 
@@ -562,7 +566,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     metrics.size = size
     metrics.netSourceLines = size.source.added - size.source.deleted
     metrics.reuseHits = reuseHits(diff.patch, task.expectedReuse)
-    if (baseIndex) await measureReuse(baseIndex, dir, workspaceHome, diff.patch, task, result)
+    if (baseIndex && !agentFailed(result.agent)) await measureReuse(baseIndex, dir, workspaceHome, diff.patch, task, result)
     result.warnings.push(...diffWarnings(diff.patch))
     if (mentionsHarness(diff.patch, ctx.harnessRoot)) {
       result.warnings.push("the agent's patch mentions the harness checkout or a task's held-out or reference files")

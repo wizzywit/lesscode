@@ -174,6 +174,25 @@ describe('rescoreRun', () => {
     expect((await readFile(log, 'utf8')).trim().split('\n')).toHaveLength(2)
   })
 
+  it('names a result whose task is not in the tasks folder', async () => {
+    const dir = await oldRun('t20', 'edit', 'sh check.sh')
+    await rm(join(base, 'tasks', 't20'), { recursive: true })
+    expect((await rescoreRun(config, dir)).skipped).toEqual(['t20.a: the task is not in the tasks folder'])
+  })
+
+  it('drops the old index warning once the index reuse is filled in', async () => {
+    await writeTask('t21', { expectedReuse: REUSE })
+    config.agent = { command: [process.execPath, FAKE, 'write-text', IMPORT] }
+    const dir = await runBench(config, { task: 't21' })
+    await dropIndexReuse(dir, 't21.a.json', (r) => {
+      r.warnings.push('index reuse failed: index boom', 'changed .gitignore')
+    })
+    await rescoreRun(config, dir)
+    const after = await read(dir, 't21.a.json')
+    expect(after.metrics.reuseHitsIndexed).toBe(1)
+    expect(after.warnings).toEqual(['changed .gitignore'])
+  })
+
   it('leaves the index reuse null for a failed agent without replaying it', async () => {
     const dir = await oldRun('t19', 'crash', 'sh check.sh')
     await dropIndexReuse(dir, 't19.a.json')

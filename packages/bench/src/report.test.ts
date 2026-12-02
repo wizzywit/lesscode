@@ -509,7 +509,20 @@ describe('renderMultiRunReport', () => {
       })()] },
     ])
     expect(missing).toMatch(/\| a \| baseline \| 2 \|.*\| 1\/4 \(25%\) \| \$0\.50 \|/)
-    expect(missing).toContain('Reuse hit rate uses the index reuse when every run of the task and variant has it, else the proxy.')
+    expect(missing).toContain(
+      'Reuse hit rate uses the index reuse when every run it counts (the passing runs of the task and variant) has it, else the proxy.',
+    )
+  })
+
+  it('switches to the index reuse on the counted runs only, ignoring an infra-error run without it', () => {
+    const infra = result({ task: 'a', status: 'infra-error', passed: false, hits: 0 })
+    delete (infra.metrics as Partial<RunResult['metrics']>).reuseHitsIndexed
+    const md = renderMultiRunReport([
+      { run: 'r1', results: [result({ task: 'a', hits: 0, indexed: 2 })] },
+      { run: 'r2', results: [result({ task: 'a', hits: 0, indexed: 1 })] },
+      { run: 'r3', results: [infra] },
+    ])
+    expect(md).toMatch(/\| a \| baseline \| 3 \|.*\| 3\/4 \(75%\) \(1 excluded\) \|/)
   })
 
   it('flags mixed agent versions per run', () => {
