@@ -14,6 +14,7 @@ export type SymbolKind = (typeof SYMBOL_KINDS)[number]
 
 export interface ExportedSymbol {
   name: string
+  localName?: string
   kind: SymbolKind
   line: number
   signature: string

@@ -37,13 +37,13 @@ describe('extractFile exports', () => {
       { name: 'default', kind: 'function', line: 1, signature: 'default()', doc: '', uses: [] },
     ])
     expect(one('a.ts', 'const x = 1; export { x as default }')).toEqual([
-      { name: 'default', kind: 'const', line: 1, signature: 'const x', doc: '', uses: [] },
+      { name: 'default', localName: 'x', kind: 'const', line: 1, signature: 'const x', doc: '', uses: [] },
     ])
   })
 
   it('resolves export = to the local declaration', () => {
     expect(one('a.ts', 'function build(): void {}\nexport = build')).toEqual([
-      { name: 'default', kind: 'function', line: 1, signature: 'build(): void', doc: '', uses: [] },
+      { name: 'default', localName: 'build', kind: 'function', line: 1, signature: 'build(): void', doc: '', uses: [] },
     ])
   })
 
@@ -134,5 +134,142 @@ describe('extractFile resilience', () => {
   it('survives a syntax error', () => {
     const r = extractFile('a.ts', 'export function ok() {}\nexport function (')
     expect(r.exports.map((s) => s.name)).toContain('ok')
+  })
+})
+
+describe('extractFile local names', () => {
+  it('keeps the local name of a default-exported declaration', () => {
+    expect(one('a.ts', 'export default function Panel(a: number) {}')).toEqual([
+      { name: 'default', localName: 'Panel', kind: 'function', line: 1, signature: 'Panel(a: number)', doc: '', uses: [] },
+    ])
+  })
+
+  it('keeps the local name of a renamed export', () => {
+    expect(one('a.ts', 'const x = 1; export { x as y }')).toEqual([
+      { name: 'y', localName: 'x', kind: 'const', line: 1, signature: 'const x', doc: '', uses: [] },
+    ])
+  })
+
+  it('sets no localName when the names agree', () => {
+    expect(one('a.ts', 'const x = 1; export { x }')[0]).not.toHaveProperty('localName')
+  })
+})
+
+describe('extractFile type signatures', () => {
+  it('keeps type parameters and heritage', () => {
+    expect(one('a.ts', 'export interface I<T> extends J<T> { y: string }')[0]?.signature).toBe('interface I<T> extends J<T>')
+    expect(one('a.ts', 'export type P<T> = { x: T }')[0]?.signature).toBe('type P<T>')
+  })
+})
+
+describe('extractFile exports of imported bindings', () => {
+  it('re-exports a named import', () => {
+    const r = extractFile('a.ts', "import { a } from 'x'; export { a }")
+    expect(r.exports).toEqual([])
+    expect(r.reExports).toEqual([{ specifier: 'x', names: [{ imported: 'a', exported: 'a' }], typeOnly: false }])
+  })
+
+  it('re-exports a renamed import under a new name', () => {
+    expect(extractFile('a.ts', "import { a as b } from 'x'; export { b as c }").reExports).toEqual([
+      { specifier: 'x', names: [{ imported: 'a', exported: 'c' }], typeOnly: false },
+    ])
+  })
+
+  it('re-exports a default import as default', () => {
+    const r = extractFile('a.ts', "import X from 'x'; export default X")
+    expect(r.exports).toEqual([])
+    expect(r.reExports).toEqual([{ specifier: 'x', names: [{ imported: 'default', exported: 'default' }], typeOnly: false }])
+  })
+
+  it('re-exports a namespace import', () => {
+    expect(extractFile('a.ts', "import * as ns from 'x'; export { ns }").reExports).toEqual([
+      { specifier: 'x', names: [{ imported: '*', exported: 'ns' }], typeOnly: false },
+    ])
+  })
+
+  it('re-exports an import-equals require', () => {
+    const r = extractFile('a.ts', "import X = require('x'); export = X")
+    expect(r.exports).toEqual([])
+    expect(r.reExports).toEqual([{ specifier: 'x', names: [{ imported: 'default', exported: 'default' }], typeOnly: false }])
+    expect(r.imports).toEqual([{ specifier: 'x', names: [{ imported: 'default', local: 'X' }], namespace: null, typeOnly: false }])
+  })
+
+  it('keeps type-only on the re-export', () => {
+    expect(extractFile('a.ts', "import type { T } from 'x'; export { T }").reExports[0]?.typeOnly).toBe(true)
+  })
+
+  it('finds the import when it follows the export', () => {
+    expect(extractFile('a.ts', "export { a }; import { a } from 'x'").reExports).toHaveLength(1)
+  })
+})
+
+describe('extractFile require and dynamic import', () => {
+  it('records literal specifiers once and ignores non-literal arguments', () => {
+    const r = extractFile('a.js', "const a = require('lit'); const b = require('lit'); const m = () => import('lazy'); require(v); import(w)")
+    expect(r.imports).toEqual([
+      { specifier: 'lit', names: [], namespace: null, typeOnly: false },
+      { specifier: 'lazy', names: [], namespace: null, typeOnly: false },
+    ])
+  })
+
+  it('records side-effect imports', () => {
+    expect(extractFile('a.ts', "import './x'").imports).toEqual([{ specifier: './x', names: [], namespace: null, typeOnly: false }])
+  })
+})
+
+describe('extractFile default expressions and unwrapping', () => {
+  it('handles export default of a value and of an arrow', () => {
+    expect(one('a.ts', 'export default 42')).toEqual([
+      { name: 'default', kind: 'const', line: 1, signature: 'default', doc: '', uses: [] },
+    ])
+    expect(one('a.ts', 'export default () => helper()')).toEqual([
+      { name: 'default', kind: 'function', line: 1, signature: 'default()', doc: '', uses: ['helper'] },
+    ])
+  })
+
+  it('sees through as, satisfies and parentheses', () => {
+    expect(one('a.ts', 'export const f = ((n: number) => g(n)) satisfies Fn')).toEqual([
+      { name: 'f', kind: 'function', line: 1, signature: 'f(n: number)', doc: '', uses: ['g'] },
+    ])
+    expect(one('a.ts', 'export default (() => 1) as Fn')[0]?.kind).toBe('function')
+  })
+
+  it('writes let and var in signatures', () => {
+    expect(one('a.ts', 'export let a = 1').map((s) => s.signature)).toEqual(['let a'])
+    expect(one('a.ts', 'export var b: number = 2').map((s) => s.signature)).toEqual(['var b: number'])
+  })
+
+  it('exports each name of a destructuring declaration', () => {
+    expect(one('a.ts', 'export const { a, b: c } = obj')).toEqual([
+      { name: 'a', kind: 'const', line: 1, signature: 'const a', doc: '', uses: ['obj'] },
+      { name: 'c', kind: 'const', line: 1, signature: 'const c', doc: '', uses: ['obj'] },
+    ])
+  })
+})
+
+describe('extractFile uses', () => {
+  it('counts JSX component tags, not intrinsic tags or attribute names', () => {
+    expect(one('x.tsx', 'export function P() { return <Card title={x} className="c"><Inner/><div/></Card> }')[0]?.uses).toEqual(['Card', 'Inner', 'x'])
+  })
+
+  it('skips binding property names and labels', () => {
+    expect(one('a.ts', 'export function f(o: O) { const { k: v } = o; outer: for (;;) { break outer } return v }')[0]?.uses).toEqual([])
+  })
+
+  it('covers class members and heritage but not constructor parameter types', () => {
+    expect(
+      one('a.ts', 'export class A extends Base { constructor(private readonly s: Svc) { super() } m() { return helper() } }')[0]?.uses,
+    ).toEqual(['Base', 'helper'])
+  })
+
+  it('covers enum initializers and namespace bodies', () => {
+    expect(one('a.ts', 'export enum E { a = init() }')[0]?.uses).toEqual(['init'])
+    expect(one('a.ts', 'export namespace N { export const z = make() }')[0]?.uses).toEqual(['make'])
+  })
+})
+
+describe('extractFile memberUses forms', () => {
+  it('sees qualified type names and string element access', () => {
+    expect(extractFile('a.ts', "import * as g from './g'; export const p: g.Point = g['z']").memberUses).toEqual(['g.Point', 'g.z'])
   })
 })

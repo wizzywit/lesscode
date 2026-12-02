@@ -101,6 +101,11 @@ function referencedNames(roots: readonly ts.Node[]): string[] {
   const refs = new Set<string>()
   const declared = new Set<string>()
   const visit = (n: ts.Node): void => {
+    if (ts.isParameter(n)) {
+      visit(n.name)
+      if (n.initializer) visit(n.initializer)
+      return
+    }
     if (ts.isIdentifier(n)) {
       if (isDeclarationName(n)) declared.add(n.text)
       else if (!isNonReference(n)) refs.add(n.text)
@@ -162,8 +167,20 @@ type Declaration = {
   node: ts.Node
   docNode: ts.Node
   kind: SymbolKind
+  local: string | undefined
   signature: (name: string) => string
-  uses: string[]
+  uses: () => string[]
+}
+
+function bindingNames(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return [name.text]
+  return name.elements.flatMap((e) => (ts.isOmittedExpression(e) ? [] : bindingNames(e.name)))
+}
+
+function typeSignature(kind: 'interface' | 'type', stmt: ts.InterfaceDeclaration | ts.TypeAliasDeclaration, sf: ts.SourceFile): string {
+  const tp = stmt.typeParameters ? `<${collapse(sf.text.slice(stmt.typeParameters.pos, stmt.typeParameters.end))}>` : ''
+  const heritage = ts.isInterfaceDeclaration(stmt) ? (stmt.heritageClauses ?? []).map((h) => collapse(h.getText(sf))) : []
+  return cut([`${kind} ${stmt.name.text}${tp}`, ...heritage].join(' '))
 }
 
 function declarationsOf(stmt: ts.Statement, sf: ts.SourceFile): { name: string; decl: Declaration }[] {
@@ -180,8 +197,9 @@ function declarationsOf(stmt: ts.Statement, sf: ts.SourceFile): { name: string; 
         node: stmt,
         docNode: stmt,
         kind: functionKind(stmt.name?.text ?? 'default', stmt),
+        local: stmt.name?.text,
         signature: (n) => functionSignature(n, stmt, sf),
-        uses: referencedNames(functionRoots(stmt)),
+        uses: () => referencedNames(functionRoots(stmt)),
       },
     })
   } else if (ts.isClassDeclaration(stmt)) {
@@ -193,8 +211,9 @@ function declarationsOf(stmt: ts.Statement, sf: ts.SourceFile): { name: string; 
         node: stmt,
         docNode: stmt,
         kind: 'class',
+        local: stmt.name?.text,
         signature: () => classSignature(stmt, sf),
-        uses: referencedNames(stmt.members),
+        uses: () => referencedNames([...(stmt.heritageClauses ?? []), ...stmt.members]),
       },
     })
   } else if (ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt)) {
@@ -203,7 +222,7 @@ function declarationsOf(stmt: ts.Statement, sf: ts.SourceFile): { name: string; 
     if (name === undefined) return out
     out.push({
       name,
-      decl: { node: stmt, docNode: stmt, kind, signature: () => cut(`${kind} ${stmt.name.text}`), uses: [] },
+      decl: { node: stmt, docNode: stmt, kind, local: stmt.name.text, signature: () => typeSignature(kind, stmt, sf), uses: () => [] },
     })
   } else if (ts.isEnumDeclaration(stmt)) {
     out.push({
@@ -212,62 +231,81 @@ function declarationsOf(stmt: ts.Statement, sf: ts.SourceFile): { name: string; 
         node: stmt,
         docNode: stmt,
         kind: 'enum',
+        local: stmt.name.text,
         signature: () => cut(`enum ${stmt.name.text}`),
-        uses: referencedNames(stmt.members),
+        uses: () => referencedNames(stmt.members),
       },
     })
   } else if (ts.isModuleDeclaration(stmt) && ts.isIdentifier(stmt.name)) {
+    const id = stmt.name.text
     out.push({
-      name: stmt.name.text,
+      name: id,
       decl: {
         node: stmt,
         docNode: stmt,
         kind: 'namespace',
-        signature: () => cut(`namespace ${(stmt.name as ts.Identifier).text}`),
-        uses: stmt.body ? referencedNames([stmt.body]) : [],
+        local: id,
+        signature: () => cut(`namespace ${id}`),
+        uses: () => (stmt.body ? referencedNames([stmt.body]) : []),
       },
     })
   } else if (ts.isVariableStatement(stmt)) {
     const keyword = stmt.declarationList.flags & ts.NodeFlags.Const ? 'const' : stmt.declarationList.flags & ts.NodeFlags.Let ? 'let' : 'var'
     for (const d of stmt.declarationList.declarations) {
-      if (!ts.isIdentifier(d.name)) continue
       const init = d.initializer ? unwrap(d.initializer) : undefined
-      if (isFunctionLike(init)) {
+      if (ts.isIdentifier(d.name) && isFunctionLike(init)) {
         out.push({
           name: d.name.text,
           decl: {
             node: d,
             docNode: stmt,
             kind: functionKind(d.name.text, init),
+            local: d.name.text,
             signature: (n) => functionSignature(n, init, sf),
-            uses: referencedNames(functionRoots(init)),
+            uses: () => referencedNames(functionRoots(init)),
           },
         })
-      } else {
+      } else if (ts.isIdentifier(d.name)) {
         out.push({
           name: d.name.text,
           decl: {
             node: d,
             docNode: stmt,
             kind: 'const',
+            local: d.name.text,
             signature: () => cut(`${keyword} ${d.getText(sf)}`),
-            uses: d.initializer ? referencedNames([d.initializer]) : [],
+            uses: () => (d.initializer ? referencedNames([d.initializer]) : []),
           },
         })
+      } else {
+        for (const id of bindingNames(d.name)) {
+          out.push({
+            name: id,
+            decl: {
+              node: d,
+              docNode: stmt,
+              kind: 'const',
+              local: id,
+              signature: () => `${keyword} ${id}`,
+              uses: () => (d.initializer ? referencedNames([d.initializer]) : []),
+            },
+          })
+        }
       }
     }
   }
   return out
 }
 
-function symbolFrom(name: string, decl: Declaration, sf: ts.SourceFile, signatureName: string): ExportedSymbol {
+function symbolFrom(name: string, decl: Declaration, sf: ts.SourceFile): ExportedSymbol {
   return {
     name,
+    ...(decl.local !== undefined && decl.local !== name ? { localName: decl.local } : {}),
     kind: decl.kind,
     line: lineOf(decl.node, sf),
-    signature: decl.signature(signatureName),
+    signature: decl.signature(decl.local ?? name),
     doc: docOf(decl.docNode, sf),
-    uses: decl.uses,
+    uses: decl.uses(),
   }
 }
 
@@ -280,12 +318,50 @@ function defaultExpressionSymbol(expr: ts.Expression, stmt: ts.Node, sf: ts.Sour
   return { ...base, kind: 'const', signature: 'default', uses: referencedNames([expr]) }
 }
 
+type ImportSource = { specifier: string; imported: string; typeOnly: boolean }
+
 export function extractFile(path: string, text: string): Extracted {
   const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKindOf(path))
 
   const locals = new Map<string, Declaration>()
   for (const stmt of sf.statements) {
     for (const { name, decl } of declarationsOf(stmt, sf)) if (!locals.has(name)) locals.set(name, decl)
+  }
+
+  const imports: ImportRecord[] = []
+  const importSources = new Map<string, ImportSource>()
+  for (const stmt of sf.statements) {
+    if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+      const spec = stmt.moduleSpecifier.text
+      const clause = stmt.importClause
+      const typeOnly = clause?.isTypeOnly ?? false
+      const names: ImportRecord['names'] = []
+      let namespace: string | null = null
+      if (clause?.name) {
+        names.push({ imported: 'default', local: clause.name.text })
+        importSources.set(clause.name.text, { specifier: spec, imported: 'default', typeOnly })
+      }
+      const nb = clause?.namedBindings
+      if (nb && ts.isNamespaceImport(nb)) {
+        namespace = nb.name.text
+        importSources.set(namespace, { specifier: spec, imported: '*', typeOnly })
+      } else if (nb) {
+        for (const e of nb.elements) {
+          const imported = (e.propertyName ?? e.name).text
+          names.push({ imported, local: e.name.text })
+          importSources.set(e.name.text, { specifier: spec, imported, typeOnly })
+        }
+      }
+      imports.push({ specifier: spec, names, namespace, typeOnly })
+    } else if (
+      ts.isImportEqualsDeclaration(stmt) &&
+      ts.isExternalModuleReference(stmt.moduleReference) &&
+      ts.isStringLiteral(stmt.moduleReference.expression)
+    ) {
+      const spec = stmt.moduleReference.expression.text
+      imports.push({ specifier: spec, names: [{ imported: 'default', local: stmt.name.text }], namespace: null, typeOnly: stmt.isTypeOnly })
+      importSources.set(stmt.name.text, { specifier: spec, imported: 'default', typeOnly: stmt.isTypeOnly })
+    }
   }
 
   const exports: ExportedSymbol[] = []
@@ -296,19 +372,14 @@ export function extractFile(path: string, text: string): Extracted {
     exports.push(s)
   }
   const reExports: ReExport[] = []
-  const imports: ImportRecord[] = []
+  const reExportImport = (src: ImportSource, exported: string, typeOnly: boolean): void => {
+    if (seen.has(exported)) return
+    seen.add(exported)
+    reExports.push({ specifier: src.specifier, names: [{ imported: src.imported, exported }], typeOnly: src.typeOnly || typeOnly })
+  }
 
   for (const stmt of sf.statements) {
-    if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
-      const clause = stmt.importClause
-      const names: ImportRecord['names'] = []
-      let namespace: string | null = null
-      if (clause?.name) names.push({ imported: 'default', local: clause.name.text })
-      const nb = clause?.namedBindings
-      if (nb && ts.isNamespaceImport(nb)) namespace = nb.name.text
-      else if (nb) for (const e of nb.elements) names.push({ imported: (e.propertyName ?? e.name).text, local: e.name.text })
-      imports.push({ specifier: stmt.moduleSpecifier.text, names, namespace, typeOnly: clause?.isTypeOnly ?? false })
-    } else if (ts.isExportDeclaration(stmt)) {
+    if (ts.isExportDeclaration(stmt)) {
       const spec = stmt.moduleSpecifier
       if (spec && ts.isStringLiteral(spec)) {
         const clause = stmt.exportClause
@@ -319,16 +390,22 @@ export function extractFile(path: string, text: string): Extracted {
         reExports.push({ specifier: spec.text, names, typeOnly: stmt.isTypeOnly })
       } else if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
         for (const e of stmt.exportClause.elements) {
-          const local = locals.get((e.propertyName ?? e.name).text)
-          if (local) add(symbolFrom(e.name.text, local, sf, (e.propertyName ?? e.name).text))
+          const localName = (e.propertyName ?? e.name).text
+          const local = locals.get(localName)
+          const imp = importSources.get(localName)
+          if (local) add(symbolFrom(e.name.text, local, sf))
+          else if (imp) reExportImport(imp, e.name.text, stmt.isTypeOnly || e.isTypeOnly)
         }
       }
     } else if (ts.isExportAssignment(stmt)) {
-      const target = ts.isIdentifier(stmt.expression) ? locals.get(stmt.expression.text) : undefined
-      if (target && ts.isIdentifier(stmt.expression)) add(symbolFrom('default', target, sf, stmt.expression.text))
-      else if (!stmt.isExportEquals || !ts.isIdentifier(stmt.expression)) add(defaultExpressionSymbol(stmt.expression, stmt, sf))
+      const id = ts.isIdentifier(stmt.expression) ? stmt.expression.text : undefined
+      const target = id !== undefined ? locals.get(id) : undefined
+      const imp = id !== undefined ? importSources.get(id) : undefined
+      if (target) add(symbolFrom('default', target, sf))
+      else if (imp) reExportImport(imp, 'default', false)
+      else if (!stmt.isExportEquals) add(defaultExpressionSymbol(stmt.expression, stmt, sf))
     } else if (hasModifier(stmt, ts.SyntaxKind.ExportKeyword)) {
-      for (const { name, decl } of declarationsOf(stmt, sf)) add(symbolFrom(name, decl, sf, name))
+      for (const { name, decl } of declarationsOf(stmt, sf)) add(symbolFrom(name, decl, sf))
     }
   }
 
@@ -338,15 +415,33 @@ export function extractFile(path: string, text: string): Extracted {
     for (const n of i.names) importLocals.add(n.local)
   }
   const members = new Set<string>()
+  const callImports = new Set<string>()
   const visit = (n: ts.Node): void => {
     if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && importLocals.has(n.expression.text)) {
       members.add(`${n.expression.text}.${n.name.text}`)
+    } else if (
+      ts.isElementAccessExpression(n) &&
+      ts.isIdentifier(n.expression) &&
+      importLocals.has(n.expression.text) &&
+      ts.isStringLiteralLike(n.argumentExpression)
+    ) {
+      members.add(`${n.expression.text}.${n.argumentExpression.text}`)
     } else if (ts.isQualifiedName(n) && ts.isIdentifier(n.left) && importLocals.has(n.left.text)) {
       members.add(`${n.left.text}.${n.right.text}`)
+    } else if (ts.isCallExpression(n) && n.arguments.length === 1) {
+      const arg = n.arguments[0]
+      const callee = n.expression
+      const isRequire = ts.isIdentifier(callee) && callee.text === 'require'
+      if ((isRequire || callee.kind === ts.SyntaxKind.ImportKeyword) && arg && ts.isStringLiteralLike(arg)) {
+        if (!callImports.has(arg.text)) {
+          callImports.add(arg.text)
+          imports.push({ specifier: arg.text, names: [], namespace: null, typeOnly: false })
+        }
+      }
     }
     ts.forEachChild(n, visit)
   }
-  if (importLocals.size > 0) visit(sf)
+  visit(sf)
 
   return { path, exports, reExports, imports, memberUses: [...members].sort() }
 }
