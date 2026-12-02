@@ -53,6 +53,7 @@ async function rescoreOne(task: BenchTask | undefined, result: RunResult, stem: 
   let replayed = false
   result.metrics.reuseHitsIndexed ??= null
   result.metrics.reuseWrapped ??= null
+  result.metrics.reuseMoved ??= null
   if (failedAgent) {
     result.metrics.heldOutPassed = false
   } else {

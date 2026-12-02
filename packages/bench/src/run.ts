@@ -171,6 +171,7 @@ const emptyMetrics = (task: BenchTask): RunMetrics => ({
   reuseHits: null,
   reuseHitsIndexed: null,
   reuseWrapped: null,
+  reuseMoved: null,
   reuseExpected: task.expectedReuse.length,
   dependenciesAdded: null,
   dependenciesCoveredByPlatform: null,
@@ -391,6 +392,7 @@ export async function measureReuse(
   const reuse = await measureIndexedReuse({ baseIndex, dir, cacheFile: caches.final, patch, expected: task.expectedReuse })
   result.metrics.reuseHitsIndexed = reuse.hits
   result.metrics.reuseWrapped = reuse.wrapped
+  result.metrics.reuseMoved = reuse.moved
   result.warnings = result.warnings.filter((w) => !w.startsWith(INDEX_WARNING))
   if (reuse.warning) addWarning(result, reuse.warning)
 }

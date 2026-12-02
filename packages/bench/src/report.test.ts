@@ -87,6 +87,7 @@ function result(over: {
       reuseHits: over.hits === undefined ? 1 : over.hits,
       reuseHitsIndexed: over.indexed ?? null,
       reuseWrapped: over.indexed == null ? null : 0,
+      reuseMoved: over.indexed == null ? null : 0,
       reuseExpected: 2,
     },
     heldOutApplied: over.heldOut ?? 0,
@@ -408,6 +409,7 @@ describe('renderReport', () => {
   const withoutIndex = (r: RunResult): RunResult => {
     delete (r.metrics as Partial<RunResult['metrics']>).reuseHitsIndexed
     delete (r.metrics as Partial<RunResult['metrics']>).reuseWrapped
+    delete (r.metrics as Partial<RunResult['metrics']>).reuseMoved
     return r
   }
 

@@ -29,6 +29,8 @@ export interface RunMetrics {
   reuseHitsIndexed: number | null
   /** The part of `reuseHitsIndexed` that counted an extract-and-wrap refactor. */
   reuseWrapped: number | null
+  /** The part of `reuseHitsIndexed` that counted a helper moved to another file its importers now import. */
+  reuseMoved: number | null
   reuseExpected: number
   dependenciesAdded: number | null
   dependenciesCoveredByPlatform: number | null

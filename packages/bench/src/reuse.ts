@@ -31,7 +31,8 @@ export function reuseInputs(patch: string): { changed: string[]; addedLines: str
  * `from` (also a member of its default-exported object), a package or module imported under any
  * name, or a platform global path. A symbol entry
  * also counts, as wrapped, when the change turns the helper into a wrapper around a new export
- * that another changed file uses (extract-and-wrap). Each entry counts once.
+ * that another changed file uses (extract-and-wrap), and, as moved, when the change moves the
+ * helper to another file that one of its importers now imports. Each entry counts once.
  */
 export function indexedReuse(
   baseIndex: SymbolIndex,
@@ -39,7 +40,7 @@ export function indexedReuse(
   changed: string[],
   expected: BenchTask['expectedReuse'],
   addedLines: string,
-): { hits: number; wrapped: number } {
+): { hits: number; wrapped: number; moved: number } {
   const baseMap = referenceMap(baseIndex)
   const finalMap = referenceMap(finalIndex)
   const newlyReferenced = (t: SymbolTarget, files: string[]): boolean => {
@@ -109,8 +110,22 @@ export function indexedReuse(
     return newlyReferenced({ file: from, name: symbol }, changed) || newlyIn(usesDefaultMember(from, symbol))
   }
 
+  // the helper left `from` for an export of the same name and kind that one of its importers now imports
+  const moved = (symbol: string, from: string): boolean => {
+    const before = baseIndex.files[from]?.exports.find((e) => e.name === symbol)
+    if (!before || finalIndex.files[from]?.exports.some((e) => e.name === symbol)) return false
+    const importers = referencesTo(baseIndex, { file: from, name: symbol }, baseMap).filter((f) => f !== from)
+    return findExports(finalIndex, symbol)
+      .filter((t) => finalIndex.files[t.file]?.exports.some((e) => e.name === symbol && e.kind === before.kind))
+      .some((t) => {
+        const was = referencesTo(baseIndex, t, baseMap)
+        return referencesTo(finalIndex, t, finalMap).some((f) => importers.includes(f) && !was.includes(f))
+      })
+  }
+
   let hits = 0
   let wrapped = 0
+  let movedHits = 0
   for (const { symbol, from, kind = 'symbol', alternatives = [] } of expected) {
     const others = alternatives.flatMap((a) => findExports(finalIndex, a))
     if (newlyUsed(kind, symbol, from) || others.some((t) => newlyReferenced(t, changed))) {
@@ -118,11 +133,14 @@ export function indexedReuse(
     } else if (kind === 'symbol' && wraps(symbol, from)) {
       hits += 1
       wrapped += 1
+    } else if (kind === 'symbol' && moved(symbol, from)) {
+      hits += 1
+      movedHits += 1
     } else if (alternatives.some((a) => findExports(finalIndex, a).length === 0 && REFERENCE(a).test(addedLines))) {
       hits += 1
     }
   }
-  return { hits, wrapped }
+  return { hits, wrapped, moved: movedHits }
 }
 
 /** Builds the index after the change and counts the reuse; a failure becomes a warning. */
@@ -132,12 +150,12 @@ export async function measureIndexedReuse(args: {
   cacheFile: string
   patch: string
   expected: BenchTask['expectedReuse']
-}): Promise<{ hits: number | null; wrapped: number | null; warning: string | null }> {
+}): Promise<{ hits: number | null; wrapped: number | null; moved: number | null; warning: string | null }> {
   try {
     const finalIndex = await updateIndex(args.dir, { cacheFile: args.cacheFile })
     const { changed, addedLines } = reuseInputs(args.patch)
     return { ...indexedReuse(args.baseIndex, finalIndex, changed, args.expected, addedLines), warning: null }
   } catch (err) {
-    return { hits: null, wrapped: null, warning: `${INDEX_WARNING}${message(err)}` }
+    return { hits: null, wrapped: null, moved: null, warning: `${INDEX_WARNING}${message(err)}` }
   }
 }

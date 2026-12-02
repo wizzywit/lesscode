@@ -289,7 +289,7 @@ describe('runBench', () => {
     config.agent = { command: [process.execPath, FAKE, 'write-text', "import { polygonArea } from './src/geo'\nexport const y = polygonArea([])"] }
     const result = await read(await runBench(config, { task: 'geo', variant: 'a' }), 'geo.a.json')
     expect(result.status).toBe('ok')
-    expect(result.metrics).toMatchObject({ reuseHits: 1, reuseHitsIndexed: 1, reuseWrapped: 0 })
+    expect(result.metrics).toMatchObject({ reuseHits: 1, reuseHitsIndexed: 1, reuseWrapped: 0, reuseMoved: 0 })
     const home = dirname(result.workspace!)
     expect((await readdir(home)).filter((f) => f.startsWith('symbols-')).sort()).toEqual(['symbols-base.json', 'symbols-final.json'])
     expect(await readdir(result.workspace!)).not.toContain('symbols-base.json')
@@ -303,6 +303,7 @@ describe('runBench', () => {
     expect(result.metrics.reuseHits).not.toBeNull()
     expect(result.metrics.reuseHitsIndexed).toBeNull()
     expect(result.metrics.reuseWrapped).toBeNull()
+    expect(result.metrics.reuseMoved).toBeNull()
     expect(vi.mocked(updateIndex)).toHaveBeenCalledTimes(1)
   })
 

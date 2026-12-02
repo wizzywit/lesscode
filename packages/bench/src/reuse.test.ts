@@ -43,7 +43,7 @@ describe('indexedReuse', () => {
       ...BASE,
       'src/app.ts': "import { polygonArea } from './index'\nexport const run = () => polygonArea([])\n",
     })
-    expect(indexedReuse(base, final, ['src/app.ts'], expected, '')).toEqual({ hits: 1, wrapped: 0 })
+    expect(indexedReuse(base, final, ['src/app.ts'], expected, '')).toEqual({ hits: 1, wrapped: 0, moved: 0 })
   })
 
   it('does not count a local copy of the helper', async () => {
@@ -52,7 +52,7 @@ describe('indexedReuse', () => {
       ...BASE,
       'src/app.ts': 'function polygonArea(p: Point[]) { return 1 }\nexport const run = () => polygonArea([])\n',
     })
-    expect(indexedReuse(base, final, ['src/app.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0 })
+    expect(indexedReuse(base, final, ['src/app.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
   })
 
   it('does not count an unrelated import of the same name, which the name proxy counts', async () => {
@@ -62,7 +62,7 @@ describe('indexedReuse', () => {
       'src/other.ts': 'export function polygonArea(p: Point[]): number { return 2 }\n',
       'src/app.ts': "import { polygonArea } from './other'\nexport const run = () => polygonArea([])\n",
     })
-    expect(indexedReuse(base, final, ['src/app.ts', 'src/other.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0 })
+    expect(indexedReuse(base, final, ['src/app.ts', 'src/other.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
     const patch = [
       'diff --git a/src/app.ts b/src/app.ts',
       '--- a/src/app.ts',
@@ -83,7 +83,7 @@ describe('indexedReuse', () => {
         'export function polygonArea(p: Point[]): number { return computeArea(p) }\n',
       'src/app.ts': "import { computeArea } from './geo'\nexport const run = () => computeArea([])\n",
     })
-    expect(indexedReuse(base, final, ['src/geo.ts', 'src/app.ts'], expected, '')).toEqual({ hits: 1, wrapped: 1 })
+    expect(indexedReuse(base, final, ['src/geo.ts', 'src/app.ts'], expected, '')).toEqual({ hits: 1, wrapped: 1, moved: 0 })
   })
 
   it('does not count a wrap whose new export no other changed file uses', async () => {
@@ -94,7 +94,7 @@ describe('indexedReuse', () => {
         'export function computeArea(p: Point[]): number { return 0 }\n' +
         'export function polygonArea(p: Point[]): number { return computeArea(p) }\n',
     })
-    expect(indexedReuse(base, final, ['src/geo.ts', 'src/app.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0 })
+    expect(indexedReuse(base, final, ['src/geo.ts', 'src/app.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
   })
 
   it('does not count a wrap around an export that already existed', async () => {
@@ -109,7 +109,7 @@ describe('indexedReuse', () => {
         'export function polygonArea(p: Point[]): number { return computeArea(p) }\n',
       'src/app.ts': "import { computeArea } from './geo'\nexport const run = () => computeArea([])\n",
     })
-    expect(indexedReuse(base, final, ['src/geo.ts', 'src/app.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0 })
+    expect(indexedReuse(base, final, ['src/geo.ts', 'src/app.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
   })
 
   it('resolves a wrapped import through the module it comes from, not by name', async () => {
@@ -122,7 +122,7 @@ describe('indexedReuse', () => {
       'src/app.ts': "import { computeArea } from './fake'\nexport const run = () => computeArea([])\n",
     })
     const changed = ['src/geo.ts', 'src/impl.ts', 'src/fake.ts', 'src/app.ts']
-    expect(indexedReuse(base, final, changed, expected, '')).toEqual({ hits: 0, wrapped: 0 })
+    expect(indexedReuse(base, final, changed, expected, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
   })
 
   it('counts a wrap around a namespace import member', async () => {
@@ -134,15 +134,15 @@ describe('indexedReuse', () => {
       'src/app.ts': "import { computeArea } from './impl'\nexport const run = () => computeArea([])\n",
     })
     const changed = ['src/geo.ts', 'src/impl.ts', 'src/app.ts']
-    expect(indexedReuse(base, final, changed, expected, '')).toEqual({ hits: 1, wrapped: 1 })
+    expect(indexedReuse(base, final, changed, expected, '')).toEqual({ hits: 1, wrapped: 1, moved: 0 })
   })
 
   it('counts a platform alternative named on an added line', async () => {
     const base = await indexOf(BASE)
     const final = await indexOf(BASE)
     const platform = [{ symbol: 'sortNames', from: 'src/s.ts', alternatives: ['Intl.Collator'] }]
-    expect(indexedReuse(base, final, ['src/app.ts'], platform, 'const c = new Intl.Collator()')).toEqual({ hits: 1, wrapped: 0 })
-    expect(indexedReuse(base, final, ['src/app.ts'], platform, 'const c = 1')).toEqual({ hits: 0, wrapped: 0 })
+    expect(indexedReuse(base, final, ['src/app.ts'], platform, 'const c = new Intl.Collator()')).toEqual({ hits: 1, wrapped: 0, moved: 0 })
+    expect(indexedReuse(base, final, ['src/app.ts'], platform, 'const c = 1')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
   })
 })
 
@@ -162,14 +162,14 @@ describe('indexedReuse by kind', () => {
   it('counts a package entry when a changed file starts to import the package under any name', async () => {
     const base = await indexOf({ ...BASE, ...NODE_MODULES })
     const final = await indexOf({ ...BASE, ...NODE_MODULES, 'src/app.ts': "import { simplify } from 'points-on-curve'\nexport const run = () => simplify([], 1)\n" })
-    expect(indexedReuse(base, final, ['src/app.ts'], curve, '')).toEqual({ hits: 1, wrapped: 0 })
+    expect(indexedReuse(base, final, ['src/app.ts'], curve, '')).toEqual({ hits: 1, wrapped: 0, moved: 0 })
   })
 
   it('does not count a package entry for a file that already imported the package', async () => {
     const app = "import { simplify } from 'points-on-curve'\nexport const run = () => simplify([], 1)\n"
     const base = await indexOf({ ...BASE, ...NODE_MODULES, 'src/app.ts': app })
     const final = await indexOf({ ...BASE, ...NODE_MODULES, 'src/app.ts': `${app}export const two = 2\n` })
-    expect(indexedReuse(base, final, ['src/app.ts'], curve, '')).toEqual({ hits: 0, wrapped: 0 })
+    expect(indexedReuse(base, final, ['src/app.ts'], curve, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
   })
 
   it('counts a package whose types come from its @types package', async () => {
@@ -177,7 +177,7 @@ describe('indexedReuse by kind', () => {
     const base = await indexOf({ ...BASE, ...NODE_MODULES })
     const final = await indexOf({ ...BASE, ...NODE_MODULES, 'src/app.ts': "import qrcode from 'qrcode'\nexport const run = () => qrcode.toDataURL('x')\n" })
     expect(final.files['src/app.ts']?.resolved.qrcode).toBe('npm:@types/qrcode')
-    expect(indexedReuse(base, final, ['src/app.ts'], qr, '')).toEqual({ hits: 1, wrapped: 0 })
+    expect(indexedReuse(base, final, ['src/app.ts'], qr, '')).toEqual({ hits: 1, wrapped: 0, moved: 0 })
   })
 
   it('counts a module entry when a changed file starts to import that file under any name', async () => {
@@ -185,24 +185,24 @@ describe('indexedReuse by kind', () => {
     const base = await indexOf(BASE)
     const withCsv = { ...BASE, 'src/csv.ts': 'export function protectCells(rows: string[]) { return rows }\n' }
     const used = await indexOf({ ...withCsv, 'src/app.ts': "import { protectCells } from './csv'\nexport const run = () => protectCells([])\n" })
-    expect(indexedReuse(base, used, ['src/csv.ts', 'src/app.ts'], csv, '')).toEqual({ hits: 1, wrapped: 0 })
+    expect(indexedReuse(base, used, ['src/csv.ts', 'src/app.ts'], csv, '')).toEqual({ hits: 1, wrapped: 0, moved: 0 })
     const unused = await indexOf(withCsv)
-    expect(indexedReuse(base, unused, ['src/csv.ts'], csv, '')).toEqual({ hits: 0, wrapped: 0 })
+    expect(indexedReuse(base, unused, ['src/csv.ts'], csv, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
   })
 
   it('counts a global entry when a changed file starts to use the global path', async () => {
     const collator = [{ symbol: 'Collator', from: 'Intl', kind: 'global' as const }]
     const base = await indexOf(BASE)
     const used = await indexOf({ ...BASE, 'src/app.ts': 'const c = new Intl.Collator()\nexport const run = () => c.compare("a", "b")\n' })
-    expect(indexedReuse(base, used, ['src/app.ts'], collator, '')).toEqual({ hits: 1, wrapped: 0 })
+    expect(indexedReuse(base, used, ['src/app.ts'], collator, '')).toEqual({ hits: 1, wrapped: 0, moved: 0 })
     const shadowed = await indexOf({ ...BASE, 'src/app.ts': 'const Intl = { Collator: class {} }\nexport const run = () => new Intl.Collator()\n' })
-    expect(indexedReuse(base, shadowed, ['src/app.ts'], collator, '')).toEqual({ hits: 0, wrapped: 0 })
+    expect(indexedReuse(base, shadowed, ['src/app.ts'], collator, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
   })
 
   it('keeps counting a global entry\'s alternative named on an added line', async () => {
     const collator = [{ symbol: 'Collator', from: 'Intl', kind: 'global' as const, alternatives: ['localeCompare'] }]
     const base = await indexOf(BASE)
-    expect(indexedReuse(base, base, ['src/app.ts'], collator, 'a.localeCompare(b)')).toEqual({ hits: 1, wrapped: 0 })
+    expect(indexedReuse(base, base, ['src/app.ts'], collator, 'a.localeCompare(b)')).toEqual({ hits: 1, wrapped: 0, moved: 0 })
   })
 })
 
@@ -221,19 +221,55 @@ describe('indexedReuse of a member of a default-exported object', () => {
       ...PRISMA,
       'src/app.ts': "import prisma from './prisma'\nexport const run = () => { const { getTimestampDiffSQL } = prisma; return getTimestampDiffSQL('x') }\n",
     })
-    expect(indexedReuse(base, final, ['src/app.ts'], diff, '')).toEqual({ hits: 1, wrapped: 0 })
+    expect(indexedReuse(base, final, ['src/app.ts'], diff, '')).toEqual({ hits: 1, wrapped: 0, moved: 0 })
   })
 
   it('counts a member access on the default re-exported through another module', async () => {
     const base = await indexOf(PRISMA)
     const final = await indexOf({ ...PRISMA, 'src/app.ts': "import { prisma } from './lib'\nexport const run = () => prisma.getTimestampDiffSQL('x')\n" })
-    expect(indexedReuse(base, final, ['src/app.ts'], diff, '')).toEqual({ hits: 1, wrapped: 0 })
+    expect(indexedReuse(base, final, ['src/app.ts'], diff, '')).toEqual({ hits: 1, wrapped: 0, moved: 0 })
   })
 
   it('does not count the same member on the default of another module', async () => {
     const base = await indexOf(PRISMA)
     const final = await indexOf({ ...PRISMA, 'src/app.ts': "import other from './other'\nexport const run = () => other.getTimestampDiffSQL('x')\n" })
-    expect(indexedReuse(base, final, ['src/app.ts'], diff, '')).toEqual({ hits: 0, wrapped: 0 })
+    expect(indexedReuse(base, final, ['src/app.ts'], diff, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
+  })
+})
+
+describe('indexedReuse of a moved helper', () => {
+  const USED = { ...BASE, 'src/app.ts': "import { polygonArea } from './geo'\nexport const run = () => polygonArea([])\n" }
+  const { 'src/geo.ts': _geo, ...WITHOUT_GEO } = USED
+  const MOVED = {
+    ...WITHOUT_GEO,
+    'src/index.ts': "export * from './shared/geo'\n",
+    'src/shared/geo.ts': 'export function polygonArea(p: Point[]): number { return 0 }\n',
+    'src/app.ts': "import { polygonArea } from './shared/geo'\nexport const run = () => polygonArea([])\n",
+  }
+  const changed = ['src/index.ts', 'src/shared/geo.ts', 'src/app.ts']
+
+  it('counts a helper moved to another file that its importer now imports', async () => {
+    const base = await indexOf(USED)
+    const final = await indexOf(MOVED)
+    expect(indexedReuse(base, final, changed, expected, '')).toEqual({ hits: 1, wrapped: 0, moved: 1 })
+  })
+
+  it('does not count a moved helper of another kind', async () => {
+    const base = await indexOf(USED)
+    const final = await indexOf({ ...MOVED, 'src/shared/geo.ts': 'export const polygonArea = 0\n', 'src/app.ts': "import { polygonArea } from './shared/geo'\nexport const run = () => polygonArea\n" })
+    expect(indexedReuse(base, final, changed, expected, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
+  })
+
+  it('does not count a helper that no original importer imports from its new place', async () => {
+    const base = await indexOf(USED)
+    const final = await indexOf({ ...MOVED, 'src/app.ts': 'export const run = () => 1\n' })
+    expect(indexedReuse(base, final, changed, expected, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
+  })
+
+  it('does not count a copy while the helper still exists where it was', async () => {
+    const base = await indexOf(USED)
+    const final = await indexOf({ ...MOVED, 'src/geo.ts': BASE['src/geo.ts'] })
+    expect(indexedReuse(base, final, changed, expected, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
   })
 })
 
@@ -276,6 +312,6 @@ describe('measureIndexedReuse', () => {
     const base = await indexOf(BASE)
     const dir = tempDir()
     const out = await measureIndexedReuse({ baseIndex: base, dir, cacheFile: join(dir, 'cache.json'), patch: '', expected })
-    expect(out).toEqual({ hits: null, wrapped: null, warning: expect.stringMatching(/^index reuse failed: /) })
+    expect(out).toEqual({ hits: null, wrapped: null, moved: null, warning: expect.stringMatching(/^index reuse failed: /) })
   })
 })

@@ -128,6 +128,7 @@ describe('rescoreRun', () => {
     const result = await read(dir, name)
     delete (result.metrics as Partial<RunResult['metrics']>).reuseHitsIndexed
     delete (result.metrics as Partial<RunResult['metrics']>).reuseWrapped
+    delete (result.metrics as Partial<RunResult['metrics']>).reuseMoved
     change(result)
     await writeFile(join(dir, name), JSON.stringify(result))
     return result
@@ -140,7 +141,7 @@ describe('rescoreRun', () => {
     await dropIndexReuse(dir, 't16.a.json')
     expect(await rescoreRun(config, dir)).toEqual({ rescored: ['t16.a'], skipped: [], failed: [] })
     const after = await read(dir, 't16.a.json')
-    expect(after.metrics).toMatchObject({ reuseHits: 1, reuseHitsIndexed: 1, reuseWrapped: 0, heldOutPassed: null })
+    expect(after.metrics).toMatchObject({ reuseHits: 1, reuseHitsIndexed: 1, reuseWrapped: 0, reuseMoved: 0, heldOutPassed: null })
     expect(after.rescore?.replayed).toBe(true)
     expect(await readdir(join(base, 'ws', 'pcb-ws'))).toEqual([])
   })
