@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import type { Stats } from 'node:fs'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import ts from 'typescript'
@@ -25,6 +26,8 @@ export interface SymbolIndex {
   resolutionKey?: string
   /** The resolution key plus every package import and the folder it comes from; while it holds, the dependency entries are kept. */
   dependencyKey?: string
+  /** When the build that wrote this index started; mtimes from then on are not trusted. */
+  startedAt?: number
 }
 
 export interface UpdateOptions {
@@ -77,8 +80,8 @@ const loadCache = async (cacheFile: string, root: string): Promise<SymbolIndex |
   try {
     const parsed = JSON.parse(await readFile(cacheFile, 'utf8')) as Partial<SymbolIndex> | null
     if (parsed?.version !== 1 || parsed.root !== root || !parsed.files || typeof parsed.files !== 'object') return null
-    const { resolutionKey, dependencyKey } = parsed
-    return { version: 1, root, files: parsed.files, dependencies: parsed.dependencies ?? {}, resolutionKey, dependencyKey }
+    const { resolutionKey, dependencyKey, startedAt } = parsed
+    return { version: 1, root, files: parsed.files, dependencies: parsed.dependencies ?? {}, resolutionKey, dependencyKey, startedAt }
   } catch {
     return null
   }
@@ -217,33 +220,50 @@ export async function updateIndex(root: string, options: UpdateOptions = {}): Pr
   const cached = await loadCache(cacheFile, root)
   const previous = cached?.files ?? {}
 
+  const startedAt = Date.now()
   const listed = await listFiles(root)
   const resolutionKey = await resolutionKeyOf(root, listed)
   const reuseResolutions = cached?.resolutionKey === resolutionKey
+  const trustedBefore = typeof cached?.startedAt === 'number' ? cached.startedAt : -Infinity
 
   const files: Record<string, FileRecord> = {}
+  const unchanged = new Set<string>()
   for (const path of listed.filter(isIndexable)) {
+    const full = join(root, path)
+    const old = previous[path]
+    let info: Stats
+    try {
+      info = await stat(full)
+    } catch {
+      continue
+    }
+    const { size, mtimeMs } = info
+    if (size > MAX_BYTES) continue
+    if (old && validRecord(old) && old.size === size && old.mtimeMs === mtimeMs && mtimeMs < trustedBefore) {
+      files[path] = old
+      unchanged.add(path)
+      continue
+    }
     let buf: Buffer
     try {
-      if ((await stat(join(root, path))).size > MAX_BYTES) continue
-      buf = await readFile(join(root, path))
+      buf = await readFile(full)
     } catch {
       continue
     }
     const hash = createHash('sha256').update(buf).digest('hex')
-    const old = previous[path]
     if (old && validRecord(old) && old.hash === hash) {
-      files[path] = old
+      files[path] = { ...old, size, mtimeMs }
+      unchanged.add(path)
       continue
     }
     const { path: _path, ...extracted } = extract(path, buf.toString('utf8'))
-    files[path] = { path, hash, resolved: {}, ...extracted }
+    files[path] = { path, hash, size, mtimeMs, resolved: {}, ...extracted }
   }
 
   const resolver = (options.resolver ?? createResolver)(root)
   const groups = new Map<string, { name: string; importer: string; specs: Set<string> }>()
   for (const file of Object.values(files)) {
-    const known = reuseResolutions && previous[file.path] === file ? file.resolved : {}
+    const known = reuseResolutions && unchanged.has(file.path) ? file.resolved : {}
     const resolved: Record<string, string | null> = {}
     for (const spec of new Set([...file.imports.map((i) => i.specifier), ...file.reExports.map((r) => r.specifier)])) {
       const target = Object.hasOwn(known, spec) ? known[spec] : resolver.resolve(file.path, spec)
@@ -293,7 +313,7 @@ export async function updateIndex(root: string, options: UpdateOptions = {}): Pr
     }
   }
 
-  const index: SymbolIndex = { version: 1, root, files, dependencies, resolutionKey, dependencyKey }
+  const index: SymbolIndex = { version: 1, root, files, dependencies, resolutionKey, dependencyKey, startedAt }
   await writeAtomic(cacheFile, JSON.stringify(index))
   return index
 }

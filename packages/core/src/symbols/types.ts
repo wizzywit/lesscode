@@ -38,6 +38,9 @@ export interface ReExport {
 export interface FileRecord {
   path: string
   hash: string
+  /** Size and mtime when hashed: a file whose stat still matches, and whose mtime is older than that build, is not read again. */
+  size?: number
+  mtimeMs?: number
   exports: ExportedSymbol[]
   reExports: ReExport[]
   imports: ImportRecord[]

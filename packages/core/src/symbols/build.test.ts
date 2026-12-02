@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -74,6 +74,28 @@ describe('updateIndex files', () => {
     const index = await updateIndex(root, { dependencies: false, extract: c.extract })
     expect(c.calls).toEqual(['src/a.ts'])
     expect(index.files['src/a.ts']?.exports.map((e) => e.name)).toContain('more')
+  })
+
+  it('does not read a file whose size and mtime are unchanged since an earlier build', async () => {
+    const past = Math.floor(Date.now() / 1000) - 100
+    utimesSync(join(root, 'src/b.ts'), past, past)
+    await updateIndex(root, { dependencies: false })
+    put('src/b.ts', 'export const c = 1\n')
+    utimesSync(join(root, 'src/b.ts'), past, past)
+    const c = counting()
+    const index = await updateIndex(root, { dependencies: false, extract: c.extract })
+    expect(c.calls).toEqual([])
+    expect(index.files['src/b.ts']?.exports.map((e) => e.name)).toEqual(['b'])
+  })
+
+  it('reads a file again when its mtime is not older than the build that recorded it', async () => {
+    const future = Math.floor(Date.now() / 1000) + 100
+    utimesSync(join(root, 'src/b.ts'), future, future)
+    await updateIndex(root, { dependencies: false })
+    put('src/b.ts', 'export const c = 1\n')
+    utimesSync(join(root, 'src/b.ts'), future, future)
+    const index = await updateIndex(root, { dependencies: false })
+    expect(index.files['src/b.ts']?.exports.map((e) => e.name)).toEqual(['c'])
   })
 
   it('drops a file removed with plain rm while still tracked', async () => {
