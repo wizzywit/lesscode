@@ -1,6 +1,6 @@
-import { lstat, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
+import { join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { countNumstat } from '@parsimony/core'
 import {
@@ -110,6 +110,36 @@ async function clearTestCaches(dir: string): Promise<string[]> {
   return warnings
 }
 
+const LEAK_SCAN_MAX_BYTES = 8 * 1024 * 1024
+
+/**
+ * Files the base test run wrote or changed (modified at or after `since`, outside `.git` and
+ * `node_modules`) whose content names a held-out test file by its name without extension. The
+ * agent can read them. Held-out files themselves are skipped.
+ */
+export async function baseRunLeaks(dir: string, since: number, heldOut: string[]): Promise<string[]> {
+  const names = [...new Set(heldOut.map((p) => parse(p).name).filter(Boolean))]
+  const own = new Set(heldOut)
+  const leaks: string[] = []
+  const walk = async (current: string): Promise<void> => {
+    for (const entry of await readdir(current, { withFileTypes: true })) {
+      if (entry.name === '.git' || entry.name === 'node_modules') continue
+      const path = join(current, entry.name)
+      if (entry.isDirectory()) {
+        await walk(path)
+        continue
+      }
+      if (!entry.isFile() || own.has(relative(dir, path).split(sep).join('/'))) continue
+      const info = await stat(path)
+      if (info.mtimeMs < since || info.size > LEAK_SCAN_MAX_BYTES) continue
+      const text = (await readFile(path)).toString('latin1')
+      if (names.some((name) => text.includes(name))) leaks.push(relative(dir, path).split(sep).join('/'))
+    }
+  }
+  await walk(dir)
+  return leaks.sort()
+}
+
 const emptyMetrics = (task: BenchTask): RunMetrics => ({
   testsPassed: false,
   testCommandPassed: null,
@@ -176,21 +206,40 @@ async function writeTestLog(runDir: string, result: RunResult, phase: 'base' | '
 }
 
 /**
+ * Held-out test commands pass the held-out paths as filters, and a filter matches by substring: a
+ * file the agent added next to a held-out file also runs in the held-out-only run. Returns the
+ * paths in the workspace that contain a held-out path but are not one.
+ */
+export async function heldOutFilterMatches(task: BenchTask, dir: string): Promise<string[]> {
+  if (!task.heldOutTest || !task.heldOut?.length) return []
+  const listed = await git(dir, ['ls-files', '-z', '-co', '--exclude-standard'])
+  const held = task.heldOut.map((p) => p.toLowerCase())
+  return listed
+    .split('\0')
+    .filter((path) => path && !task.heldOut!.includes(path) && held.some((h) => path.toLowerCase().includes(h)))
+}
+
+/**
  * Runs the task's held-out test command, when it has one, and records whether the held-out tests
  * alone pass: the feature works, whatever the full test command says about the rest of the change.
+ * A double infrastructure error is a failure when the agent's patch contains an infrastructure
+ * failure message, as in the final run.
  */
-export async function runHeldOutTests(task: BenchTask, dir: string, runDir: string, result: RunResult): Promise<void> {
+export async function runHeldOutTests(task: BenchTask, dir: string, runDir: string, result: RunResult, patch = ''): Promise<void> {
   if (!task.heldOutTest) return
   const hidden = await runTestsRetrying(task.heldOutTest, dir)
   result.infraRetries += hidden.retries
   result.tests.heldOut = hidden.records
-  await writeTestLog(runDir, result, 'held-out', hidden.log)
-  if (hidden.infraError) {
+  if (hidden.infraError && hasInfraPattern(patch)) {
+    result.metrics.heldOutPassed = false
+    result.warnings.push("infra pattern found in the agent's patch; held-out result treated as a failure")
+  } else if (hidden.infraError) {
     result.metrics.heldOutPassed = null
     result.warnings.push('the held-out test run failed with a container or Docker error twice: no held-out result')
-    return
+  } else {
+    result.metrics.heldOutPassed = !agentFailed(result.agent) && hidden.passed
   }
-  result.metrics.heldOutPassed = !agentFailed(result.agent) && hidden.passed
+  await writeTestLog(runDir, result, 'held-out', hidden.log)
 }
 
 export async function runSetup(cmd: string, cwd: string): Promise<void> {
@@ -225,7 +274,7 @@ async function dependencyMetrics(
   const missing = await missingFromRegistry(checkable)
   return {
     dependenciesAdded: names.length,
-    dependenciesCoveredByPlatform: platformCovered(names).length,
+    dependenciesCoveredByPlatform: platformCovered([...new Set(added.map((d) => registryName(d.name, d.spec) ?? d.name))]).length,
     dependenciesMissingFromRegistry: missing?.length ?? null,
     dependenciesMissingNames: missing,
   }
@@ -297,7 +346,13 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   const stop = async (status: RunStatus, err: unknown): Promise<Outcome> => {
     result.status = status
     result.errors.push(message(err))
-    if (baseLog !== null) await writeTestLog(ctx.runDir, result, 'base', baseLog)
+    if (baseLog !== null) {
+      try {
+        await writeTestLog(ctx.runDir, result, 'base', baseLog)
+      } catch (logErr) {
+        result.errors.push(message(logErr))
+      }
+    }
     await writeResult(ctx.runDir, result, '')
     return { result, home }
   }
@@ -332,6 +387,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     }
   }
 
+  const baseStarted = Date.now() - 1000
   const atBase = await runTestsRetrying(task.test, dir)
   result.infraRetries += atBase.retries
   result.tests.base = atBase.records
@@ -346,6 +402,10 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   const cacheWarnings = await attempt(() => clearTestCaches(dir))
   if (cacheWarnings === undefined) return stop('measure-error', 'could not clear the test-runner caches before the agent')
   result.warnings.push(...cacheWarnings)
+  if (task.heldOut?.length) {
+    const leaks = await attempt(() => baseRunLeaks(dir, baseStarted, task.heldOut!))
+    for (const path of leaks ?? []) result.warnings.push(`base test run left a file that names a held-out test: ${path}`)
+  }
   if ((await attempt(() => restorePaths(dir, heldOutBase))) === undefined) {
     return stop('measure-error', 'could not remove the held-out files before the agent')
   }
@@ -362,7 +422,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     ? await runAgent(ctx.agent, task.prompt, dir, task.timeoutMinutes * 60000, undefined, ctx.agentEnv.env)
     : await applyReference(reference, dir)
 
-  await writeTestLog(ctx.runDir, result, 'base', baseLog)
+  await attempt(() => writeTestLog(ctx.runDir, result, 'base', baseLog!))
   baseLog = null
   if (await attempt(restoreGitInfo)) result.warnings.push('changed .git/info (restored before measuring)')
   if (await attempt(restoreGitConfig)) result.warnings.push('changed .git/config (restored before measuring)')
@@ -392,10 +452,13 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   if (heldOutCount && (agentWrote === undefined || result.heldOutApplied !== heldOutCount)) {
     errors.push('held-out files could not be written back: the final test run was skipped')
   } else {
+    for (const path of (await attempt(() => heldOutFilterMatches(task, dir))) ?? []) {
+      result.warnings.push(`held-out test filter also matches ${path}`)
+    }
     const final = await runTestsRetrying(task.test, dir)
     result.infraRetries += final.retries
     result.tests.final = final.records
-    await writeTestLog(ctx.runDir, result, 'final', final.log)
+    await attempt(() => writeTestLog(ctx.runDir, result, 'final', final.log))
     metrics.testCommandPassed = final.passed
     metrics.testsPassed = !agentFailed(result.agent) && final.passed
     infraError = final.infraError
@@ -403,7 +466,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
       infraError = false
       result.warnings.push("infra pattern found in the agent's patch; treated as a test failure")
     }
-    await runHeldOutTests(task, dir, ctx.runDir, result)
+    await attempt(() => runHeldOutTests(task, dir, ctx.runDir, result, patch))
   }
 
   if (isAgentInfraError(result.agent)) result.status = 'agent-infra-error'

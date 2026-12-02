@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BenchConfig } from './config.ts'
 import { git, message } from './exec.ts'
-import { agentFailed, harnessCommit, type RunResult, runHeldOutTests, runSetup } from './run.ts'
+import { agentFailed, harnessCommit, heldOutFilterMatches, type RunResult, runHeldOutTests, runSetup } from './run.ts'
 import { type BenchTask, loadTasks } from './task.ts'
 import { overwriteHeldOut, prepareWorkspace } from './workspace.ts'
 
@@ -51,7 +51,8 @@ async function rescoreOne(task: BenchTask | undefined, result: RunResult, stem: 
       if (task.setup) await runSetup(task.setup, dir)
       if (result.variantSetup) await runSetup(result.variantSetup, dir)
       await overwriteHeldOut(dir, task)
-      await runHeldOutTests(task, dir, runDir, result)
+      for (const path of await heldOutFilterMatches(task, dir)) result.warnings.push(`held-out test filter also matches ${path}`)
+      await runHeldOutTests(task, dir, runDir, result, patch)
     } catch (err) {
       throw new Error(`${message(err)} (workspace kept: ${dir})`)
     }

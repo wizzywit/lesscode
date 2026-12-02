@@ -1028,3 +1028,73 @@ describe('runBench', () => {
     })
   })
 })
+
+describe('open items', () => {
+  const PORTS_CMD = 'if [ -f docker.test.ts ]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi'
+
+  for (const phase of ['base', 'final'] as const) {
+    it(`writes the result and goes on to the next task when the ${phase} test log cannot be written`, async () => {
+      config.agent = { command: [process.execPath, FAKE, 'block-log', config.resultsDir, `t1.a.${phase}-test.log`] }
+      config.variants = [{ name: 'a' }]
+      const dir = await runBench(config)
+      const result = await read(dir, 't1.a.json')
+      expect(result.status).toBe('measure-error')
+      expect(result.errors.join('\n')).toMatch(/EISDIR|illegal operation on a directory/)
+      expect(result.metrics.size?.source.added).toBe(1)
+      expect((await read(dir, 't2.a.json')).status).toBe('setup-failed')
+    })
+  }
+
+  it('writes the result when the held-out test log cannot be written', async () => {
+    await writeHeldOutTask('t30', { 'check.sh': 'true\n' }, { test: 'true', heldOutTest: 'sh check.sh' })
+    config.agent = { command: [process.execPath, FAKE, 'block-log', config.resultsDir, 't30.a.held-out-test.log'] }
+    const result = await read(await runBench(config, { task: 't30', variant: 'a' }), 't30.a.json')
+    expect(result.status).toBe('measure-error')
+    expect(result.metrics.heldOutPassed).toBe(true)
+  })
+
+  it('warns about a file the base test run left that names a held-out test', async () => {
+    await writeHeldOutTask('t31', { 'tests/zebra.sh': 'true\n' }, { test: 'echo "ran zebra.sh" > report.txt; echo unrelated > other.txt' })
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't31', variant: 'a' }), 't31.a.json')
+    expect(result.warnings).toContain('base test run left a file that names a held-out test: report.txt')
+    expect(result.warnings.filter((w) => w.includes('other.txt'))).toEqual([])
+    expect(result.status).toBe('ok')
+  })
+
+  it('does not warn about base-run files for a task without held-out files', async () => {
+    await writeTask('t32', { test: 'echo "ran zebra.sh" > report.txt' }, commit, join(base, 'repo'))
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't32', variant: 'a' }), 't32.a.json')
+    expect(result.warnings).toEqual([])
+  })
+
+  it('treats an infra pattern in the agent patch as a failed held-out run too', async () => {
+    await writeHeldOutTask('t33', { 'check.sh': 'true\n' }, { test: 'true', heldOutTest: PORTS_CMD })
+    config.agent = { command: [process.execPath, FAKE, 'edit-docker-test'] }
+    const result = await read(await runBench(config, { task: 't33', variant: 'a' }), 't33.a.json')
+    expect(result.metrics.heldOutPassed).toBe(false)
+    expect(result.warnings).toContain("infra pattern found in the agent's patch; held-out result treated as a failure")
+  })
+
+  it('warns when the held-out test filter also matches a file the agent added', async () => {
+    await writeHeldOutTask('t34', { 'tests/Check.test.sh': 'true\n' }, { test: 'true', heldOutTest: 'sh tests/Check.test.sh' })
+    config.agent = { command: [process.execPath, FAKE, 'edit-near', 'tests/check.test.sh'] }
+    const result = await read(await runBench(config, { task: 't34', variant: 'a' }), 't34.a.json')
+    expect(result.warnings).toContain('held-out test filter also matches tests/check.test.shx')
+  })
+
+  it('does not warn about the filter when the agent adds nothing near the held-out file', async () => {
+    await writeHeldOutTask('t35', { 'tests/check.sh': 'test -f agent-out.ts\n' }, { test: 'sh tests/check.sh', heldOutTest: 'sh tests/check.sh' })
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't35', variant: 'a' }), 't35.a.json')
+    expect(result.warnings).toEqual([])
+  })
+
+  it('checks platform coverage against the real package of an npm alias', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'edit-dep-alias'] }
+    const { metrics } = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(metrics.dependenciesAdded).toBe(1)
+    expect(metrics.dependenciesCoveredByPlatform).toBe(1)
+  })
+})

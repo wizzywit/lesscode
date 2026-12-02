@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { dirname } from 'node:path'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 const [mode] = process.argv.slice(2)
 
@@ -109,6 +110,19 @@ if (mode === 'json') {
   chmodSync('tests', 0o555)
 } else if (mode === 'edit-docker-test') {
   writeFileSync('docker.test.ts', "console.log('Cannot connect to the Docker daemon')\n")
+} else if (mode === 'edit-dep-alias') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  writeFileSync('package.json', '{"dependencies":{"al":"npm:left-pad@1"}}\n')
+} else if (mode === 'block-log') {
+  // argv[3]: the results folder, argv[4]: the log file name to turn into a directory
+  const [runName] = readdirSync(process.argv[3])
+  mkdirSync(`${process.argv[3]}/${runName}/${process.argv[4]}`)
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+} else if (mode === 'edit-near') {
+  // argv[3]: a path; writes a sibling whose name starts with it
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  mkdirSync(dirname(`${process.argv[3]}x`), { recursive: true })
+  writeFileSync(`${process.argv[3]}x`, 'x\n')
 } else if (mode === 'edit-dep') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
   writeFileSync('package.json', '{"dependencies":{"left-pad":"1","@acme/tool":"1","@x/y":"1"}}\n')
