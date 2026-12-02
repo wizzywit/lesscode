@@ -107,7 +107,7 @@ export function platformCovered(names: string[]): string[] {
   )
 }
 
-const NON_REGISTRY = /^(workspace:|file:|link:|portal:|git[+:]|github:|gitlab:|bitbucket:|gist:|https?:|\.{0,2}\/|~\/)/i
+const NON_REGISTRY = /^(workspace:|catalog:|jsr:|file:|link:|portal:|git[+:]|github:|gitlab:|bitbucket:|gist:|https?:|\.{0,2}\/|~\/)/i
 const SHORTHAND = /^[\w.-]+\/[\w.-]+(#.*)?$/
 
 /** The package name a specifier resolves to on the public registry, or null when it is not a registry install. */

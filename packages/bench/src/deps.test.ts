@@ -207,6 +207,12 @@ describe('registryName', () => {
       expect(registryName('p', spec), spec).toBeNull()
   })
 
+  it('skips catalog: and jsr: specifiers', () => {
+    expect(registryName('x', 'catalog:')).toBeNull()
+    expect(registryName('x', 'catalog:react18')).toBeNull()
+    expect(registryName('@std/path', 'jsr:^1')).toBeNull()
+  })
+
   it('checks registry ranges by name and npm aliases by their real name', () => {
     expect(registryName('p', '^1.2.3')).toBe('p')
     expect(registryName('p', 'npm:lodash@^4')).toBe('lodash')
