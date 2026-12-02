@@ -90,7 +90,10 @@ function comparesLiterally(sql: string, name: string, value: string, search: str
     new RegExp(`\\breplace\\s*\\(\\s*(?:replace\\s*\\(\\s*)*${param}`, 'i').test(sql) &&
     /\breplace\s*\([^;]*'%'/i.test(sql) &&
     /\breplace\s*\([^;]*'_'/i.test(sql) &&
-    /\bi?like\b/i.test(sql);
+    // the escape character itself is escaped too: a replace of the backslash, or another ESCAPE char
+    (/\breplace\s*\([^;]*'\\'/i.test(sql) || /\bescape\s+'[^\\']'/i.test(sql)) &&
+    // and the text is matched anywhere in the value: '%' || ... || '%'
+    new RegExp(`\\bi?like\\s+'%'\\s*\\|\\|[\\s\\S]*${param}[\\s\\S]*\\|\\|\\s*'%'`, 'i').test(sql);
 
   if (escaped) {
     return true;
