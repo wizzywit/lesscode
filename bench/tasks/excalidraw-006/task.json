@@ -1,0 +1,30 @@
+{
+  "id": "excalidraw-006",
+  "repo": "https://github.com/excalidraw/excalidraw.git",
+  "commit": "ea74995af2260a06eae269a4fc814d7b574dbd71",
+  "prompt": "Users want to paste their Excalidraw flowcharts into Markdown docs. Add a new module `packages/excalidraw/data/mermaid.ts` that exports `elementsToMermaid(elements, options?)`, which turns scene elements into Mermaid flowchart text, and a \"Copy to clipboard as Mermaid\" action.\n\nOutput format of `elementsToMermaid` (lines joined with \"\\n\", no trailing newline; deleted elements are ignored everywhere):\n1. Header `flowchart TD`, or `flowchart LR` when `options.direction` is \"LR\".\n2. Nodes: every rectangle, diamond and ellipse, and every text element that is not inside a container, numbered `n1`, `n2`, … in element order. A shape's label is the text inside it as the user typed it (before wrapping), or empty when it has no text; a free-standing text node's label is its own text as typed. In labels, `\"` becomes `#quot;` and line breaks become `<br>`. Shapes: sharp rectangle `n1[\"label\"]`, rounded rectangle `n1(\"label\")`, diamond `n1{\"label\"}`, ellipse `n1((\"label\"))`, free-standing text `n1>\"label\"]`. Other element types are not nodes.\n3. Frames (AI frames included), numbered `f1`, `f2`, … in element order, come first: `  subgraph f1[\"name\"]`, then each node whose frame is that frame, indented four spaces, then `  end`. The name is the one the frame shows on the canvas (unnamed frames show \"Frame\", unnamed AI frames \"AI Frame\"), escaped like labels. Empty frames are still written.\n4. Then every node that is not inside one of those frames, indented two spaces.\n5. Then edges, indented two spaces, one per arrow whose start and end are both attached to nodes, in element order: `n1 --> n2`. Arrowheads decide the link: end only `-->`; both ends `<-->`; none `---`; start only is written reversed (`n2 --> n1`). Dashed or dotted arrows use `-.->` / `<-.->` / `-.-`; otherwise arrows with stroke width 4 or more use `==>` / `<==>` / `===`. An arrow with a text label is written `n1 -->|\"label\"| n2`, with the label escaped as above.\n6. Then, for each edge (counted from 0 in edge order) whose arrow's stroke color is not the default `#1e1e1e`: `  linkStyle <index> stroke:<color>`.\n7. Then, for each node in order: a filled node (background not transparent) gets `  style n1 fill:<background>,stroke:<stroke>`; an unfilled node whose stroke color is not the default `#1e1e1e` gets `  style n1 stroke:<stroke>`.\n8. Last, for each node with a link: `  click n1 href \"<url>\"`, with the URL made safe the same way the editor treats element links; links that are unsafe (for example `javascript:` URLs) are left out.\n\nThe action: export `actionCopyAsMermaid` from `packages/excalidraw/actions/index.ts`, with name `copyAsMermaid` and label key `labels.copyAsMermaid` (English text \"Copy to clipboard as Mermaid\" in `en.json`). It copies the Mermaid text of the selected elements (with their labels and frame contents) to the system clipboard as plain text, or of the whole scene when nothing is selected, and is offered in the canvas context menu next to the other \"Copy to clipboard as …\" entries when the scene has elements. Add tests.",
+  "setup": "yarn install --frozen-lockfile",
+  "test": "yarn vitest run packages/excalidraw/tests/data packages/excalidraw/data packages/excalidraw/tests/flowchartCopy.test.tsx && yarn test:typecheck",
+  "expectedReuse": [
+    {
+      "symbol": "getBoundTextElement",
+      "from": "packages/element/src/textElement.ts"
+    },
+    {
+      "symbol": "getFrameLikeTitle",
+      "from": "packages/element/src/frame.ts"
+    },
+    {
+      "symbol": "toValidURL",
+      "from": "packages/common/src/url.ts",
+      "alternatives": [
+        "normalizeLink"
+      ]
+    }
+  ],
+  "heldOut": [
+    "packages/excalidraw/tests/data/flowchartText.test.ts",
+    "packages/excalidraw/tests/flowchartCopy.test.tsx"
+  ],
+  "heldOutTest": "yarn vitest run packages/excalidraw/tests/data/flowchartText.test.ts packages/excalidraw/tests/flowchartCopy.test.tsx"
+}

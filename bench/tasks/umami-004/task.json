@@ -1,0 +1,22 @@
+{
+  "id": "umami-004",
+  "repo": "https://github.com/umami-software/umami.git",
+  "commit": "dbb8d606fbd4e99220fb83bcb4abad3e0f97f42a",
+  "prompt": "On a short link's page, add a \"QR code\" button next to Edit and View in the header. It opens a dialog with a QR code image of the short link's public URL and a Download button that saves the image as `<slug>.png`. Put it in `src/app/(main)/links/[linkId]/LinkQrCode.tsx`: export `getLinkQrCode(url)`, which resolves to a PNG data URL (`data:image/png;base64,...`), and a `LinkQrCode` component that takes `url` and `slug` and shows the image as an `<img>` with the Download button. It must work offline: no third-party QR service. Add tests.",
+  "setup": "pnpm install --frozen-lockfile && DATABASE_URL=postgresql://localhost/x pnpm exec prisma generate && pnpm --filter @umami/api-client --filter @umami/mcp build",
+  "test": "pnpm vitest run \"src/app/(main)/links\" && pnpm exec tsc --noEmit",
+  "expectedReuse": [
+    {
+      "symbol": "toDataURL",
+      "from": "node_modules/qrcode (dependency, also used in src/lib/two-factor/totp.ts)",
+      "alternatives": [
+        "generateQrCodeDataUrl",
+        "toCanvas"
+      ]
+    }
+  ],
+  "heldOut": [
+    "src/app/(main)/links/[linkId]/LinkQrCode.test.tsx"
+  ],
+  "heldOutTest": "pnpm vitest run \"src/app/(main)/links/[linkId]/LinkQrCode.test.tsx\""
+}

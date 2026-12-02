@@ -1,0 +1,65 @@
+diff --git a/packages/protocol-oidc/src/usecase/approval-page.ts b/packages/protocol-oidc/src/usecase/approval-page.ts
+index f98328f..20e9b7a 100644
+--- a/packages/protocol-oidc/src/usecase/approval-page.ts
++++ b/packages/protocol-oidc/src/usecase/approval-page.ts
+@@ -1,4 +1,5 @@
+ import { type PresentedSession } from '@odudu/authn-flows';
++import { lookupLocalised } from '@odudu/contracts';
+ import { tenants, type TenantScopedDatabase } from '@odudu/db';
+ import { agentApprovalRepository } from '@odudu/domain-agents';
+ import { clientRepository } from '@odudu/domain-tenant';
+@@ -51,6 +52,8 @@ async function pendingFor(
+   approvalId: string,
+   subjectId: string,
+   now: Date,
++  // The page's language tag, which the agent is named in where it has a name for it.
++  tag?: string,
+ ): Promise<ApprovalDetails | null> {
+   const approval = await agentApprovalRepository(tx).byId(approvalId);
+   if (
+@@ -70,7 +73,10 @@ async function pendingFor(
+   return {
+     approvalId: approval.id,
+     tenant: tenant?.displayName ?? tenant?.name ?? '',
+-    agent: client?.name ?? '',
++    agent:
++      client === null
++        ? ''
++        : ((tag === undefined ? undefined : lookupLocalised(client.nameI18n, tag)) ?? client.name),
+     summary: approval.summary,
+     scope: request?.scope ?? null,
+     bindingMessage: request?.bindingMessage ?? null,
+@@ -87,10 +93,10 @@ export type ApprovalShown =
+ // of the owner's sees what a browser holding none sees.
+ export async function showApproval(
+   tx: TenantScopedDatabase,
+-  input: { approvalId: string; sessions: readonly PresentedSession[]; now: Date },
++  input: { approvalId: string; sessions: readonly PresentedSession[]; now: Date; tag: string },
+ ): Promise<ApprovalShown> {
+   for (const session of input.sessions.slice(0, MOST_SESSIONS_CONSIDERED)) {
+-    const details = await pendingFor(tx, input.approvalId, session.subjectId, input.now);
++    const details = await pendingFor(tx, input.approvalId, session.subjectId, input.now, input.tag);
+     if (details !== null) {
+       return {
+         kind: 'show',
+diff --git a/packages/protocol-oidc/src/view/routes/approval.ts b/packages/protocol-oidc/src/view/routes/approval.ts
+index 2fb99b2..89a5d0e 100644
+--- a/packages/protocol-oidc/src/view/routes/approval.ts
++++ b/packages/protocol-oidc/src/view/routes/approval.ts
+@@ -99,14 +99,14 @@ export function registerApprovalRoute(app: FastifyInstance, routeDeps: ApprovalR
+     if (!isUuid(request.params.id)) return unavailable(reply, deps, request.params.tenant);
+ 
+     const now = clock.now();
++    const locale = await brandedRequestLocale(deps, reply, request.params.tenant);
+     const shown = await withTenant(
+       deps.database.db,
+       tenant.id,
+-      (tx) => showApproval(tx, { approvalId: request.params.id, sessions, now }),
++      (tx) => showApproval(tx, { approvalId: request.params.id, sessions, now, tag: locale.tag }),
+       requestContextFrom(request),
+     );
+     if (shown.kind === 'unavailable') return unavailable(reply, deps, request.params.tenant);
+-    const locale = await brandedRequestLocale(deps, reply, request.params.tenant);
+     return sendHtml(
+       reply,
+       200,

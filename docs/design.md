@@ -1,6 +1,6 @@
-# parsimony: design
+# lesscode: design
 
-Working name. Check npm and GitHub availability before the first public release.
+Formerly the working name "parsimony". "lesscode" is free on npm and GitHub (checked 2026-12-02).
 
 ## Problem
 
@@ -30,7 +30,7 @@ Conclusion: the product enforces rules deterministically. It does not rely on pr
 When the agent introduces a new exported symbol (function, component, hook, class, type), the engine searches for existing equivalents in layers:
 
 1. Symbol index built with the TypeScript compiler API: names, signatures, JSDoc, import graph. Cached on disk by file hash and updated incrementally.
-2. Structural clone check, wrapping jscpd. If the benchmark shows it misses renamed clones, evaluate dupehound or a normalization pass.
+2. Structural clone check, wrapping jscpd v5 (a Rust binary shipped on npm as per-platform optional dependencies; spawned as a process, since v5 has no in-process Node API). If the benchmark shows it misses renamed clones, evaluate dupehound or a normalization pass.
 3. Local code-embedding model for semantic candidates.
 4. LLM judge on the top few candidates only. Provider is configurable; the default is a small Claude model with the user's API key. Without a key, the judge is skipped and matches only warn.
 
@@ -78,9 +78,60 @@ Each PR or MR description gets a generated **Reuse report**:
 
 ### 3. Less slop and current APIs
 
-- **Abstraction checks:** ESLint rules in `eslint-plugin-parsimony`. They flag single-use helpers, pass-through wrappers, options always set to one value, single-tiny-export files, and rethrow-only catch blocks. All rules are deterministic.
+- **Abstraction checks:** ESLint rules in `eslint-plugin-lesscode`. They flag single-use helpers, pass-through wrappers, options always set to one value, single-tiny-export files, and rethrow-only catch blocks. All rules are deterministic.
 - **Deprecated APIs:** run typescript-eslint `no-deprecated` after each edit and feed the results back to the agent.
 - **Current framework docs:** ensure the project's AGENTS.md points to bundled framework docs, for example `node_modules/next/dist/docs/` for Next.js 16.2 and later. Docs come from the framework itself, so the product does not build its own docs tool.
+
+### 4. Dependencies: least code to own
+
+Principle: the goal is the least code the project must own and maintain, not the fewest lines written. A dependency is code the project owns indirectly (bundle size, supply-chain risk, license, upgrades).
+
+Search order before writing new code:
+
+1. The repo (capability 1).
+2. The platform: Node built-ins, Web APIs, and the framework in use. Native replacements come from the e18e module-replacements dataset (https://github.com/es-tooling/module-replacements, MIT).
+3. Dependencies already installed.
+4. A new npm package, only if it replaces more than about 50 lines (configurable) or covers a hard-to-get-right domain (dates and time zones, parsing, validation schemas, cryptography, accessibility primitives, protocol clients).
+
+Vetting runs on every dependency an agent adds: `npm`/`pnpm`/`yarn add` through the shell, and edits to `dependencies` or `devDependencies` in `package.json`. Only newly added packages are vetted; auditing existing ones is a later `lesscode audit` command.
+
+**Block**, with the reason and a suggested alternative, when the package:
+
+- does not exist;
+- is deprecated on npm;
+- is listed as malicious in OSV;
+- has a high or critical vulnerability in its latest version with no fixed version;
+- is on the denylist (default denylist from e18e, with replacements);
+- is within one or two characters of a package with far more downloads (typosquat);
+- has a version younger than the minimum release age (3 days).
+
+**Warn**, in the PR's Dependency report, when:
+
+- there is no release in the last 12 months (OpenSSF Concise Guide);
+- it has a single maintainer;
+- the version is `0.x`;
+- the OpenSSF Scorecard is below 5;
+- weekly downloads are below 10,000;
+- the license is copyleft (default policy allows MIT, Apache-2.0, BSD, ISC);
+- it adds more than 20 kB gzipped to a client bundle (skipped for devDependencies).
+
+All thresholds, the allowlist, the denylist, and the license policy are configurable.
+
+Data sources, all free: npm registry (deprecation, last publish, maintainers, license, types), npm downloads API, deps.dev (advisories, licenses, OpenSSF Scorecard), OSV.dev (vulnerabilities and malicious packages), Bundlephobia (bundle size), e18e module-replacements. Results are cached for 24 hours in the user cache directory.
+
+- **Offline or source unavailable:** the hook warns "could not verify" and allows the change. The CI gate re-checks with network access and fails if it still cannot verify.
+- **Internal packages:** scopes and registries in `.npmrc`, plus configured trusted scopes, skip adoption checks but keep the license check.
+- **Release age:** `lesscode init` enables the package manager's minimum release age at 3 days (pnpm `minimumReleaseAge`, npm `min-release-age`, Yarn `npmMinimalAgeGate`) if it is not already set.
+
+Suggestions: when a new exported symbol looks generic (utility, hook, parser) and the repo search finds no match, lesscode suggests up to 3 vetted packages as a warning. It never blocks on this.
+
+Each PR or MR gets a **Dependency report** next to the Reuse report: packages added, vetting results, and warnings.
+
+Evidence:
+
+- Package hallucination: at least 5.2% (commercial) and 21.7% (open-source) of suggested packages do not exist (USENIX Security 2025). https://arxiv.org/abs/2406.10279v3
+- Of dependency versions agents import, 34% are hallucinated and 49% have known vulnerabilities (Endor Labs 2025). https://www.endorlabs.com/learn/state-of-dependency-management-2025
+- npm "Shai-Hulud" worm, more than 500 packages (CISA, 2025-09-23). https://www.cisa.gov/news-events/alerts/2025/09/23/widespread-supply-chain-compromise-impacting-npm-ecosystem
 
 ## Delivery
 
@@ -109,24 +160,26 @@ If the targets are missed, consider moving the index to Rust.
 
 The benchmark is built first. It has 15 to 20 tasks across Odudu and one or two public React/Next.js repos. The public repos must be active and typed, with tests that run in under 5 minutes and real review history.
 
-Each task runs twice: agent alone, then agent with parsimony. Metrics:
+Each task runs twice: agent alone, then agent with lesscode. Metrics:
 
 - tests passing;
 - net lines changed;
 - duplicated blocks added;
 - new exported symbols that had an existing equivalent;
 - PR count and size;
-- tokens and wall time.
+- tokens and wall time;
+- new dependencies added, those e18e says the platform covers, and (with `--vet`) those that would fail vetting.
 
 Metric definitions follow RECAP and SlopCodeBench where they apply.
 
 ## Build order
 
-1. Benchmark harness and baseline numbers.
-2. Symbol index, plus reuse search over MCP.
+1. Benchmark harness and baseline numbers, including dependency metrics.
+2. Symbol index, plus reuse search over MCP, plus the e18e native-replacement lookup. The benchmark's reuse metric then moves from the name-based proxy to the symbol index, so a refactor that extracts the logic into a new function and wraps the old helper counts as reuse.
 3. Claude Code hooks: new-export block and reuse receipt.
-4. Size counter, gate, and PR reuse report.
-5. Stack planning and plain git branches.
+4. Size counter, gate, and PR reuse report. The size counter reads `git diff --numstat -z --no-renames`, so rename braces, tabs and quoted paths never reach the parser, and tests cover each of those forms. Path-class matchers are compiled once per config, since the gate runs on every hook call and PR.
+4b. Dependency vetting (hook and gate) and the PR Dependency report; then package suggestions. This includes the benchmark's `--vet` metric over the dependencies each run adds; the registry check the harness already records (`dependenciesMissingNames`) is its input.
+5. Stack planning and plain git branches. The benchmark gains the PR count and per-PR size metric from "Evaluation" above, once stack planning splits a change into several PRs.
 6. ESLint plugin.
 7. Codex, Copilot, and Gemini adapters.
 
@@ -137,5 +190,6 @@ Each step is measured against the benchmark.
 - Hosted service.
 - Team dashboards.
 - Own documentation tool.
+- Auditing already-installed dependencies (`lesscode audit` comes later).
 - Languages other than TypeScript.
 - Rust engine.

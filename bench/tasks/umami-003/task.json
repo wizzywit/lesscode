@@ -1,0 +1,19 @@
+{
+  "id": "umami-003",
+  "repo": "https://github.com/umami-software/umami.git",
+  "commit": "dbb8d606fbd4e99220fb83bcb4abad3e0f97f42a",
+  "prompt": "The website data export (the ZIP of CSV files) protects against spreadsheet formula injection: a text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a single quote in front of it. The download button on report and metrics tables (`DownloadButton` in `src/components/input/DownloadButton.tsx`) saves its CSV files without that protection. Move the protection into one shared function, `protectCsvCells(rows)` in `src/lib/csv.ts`, which returns a copy of the rows with those cells prefixed, and use it for both the export and the table downloads so the two cannot drift apart. Numbers and other text stay unchanged. Add tests.",
+  "setup": "pnpm install --frozen-lockfile && DATABASE_URL=postgresql://localhost/x pnpm exec prisma generate && pnpm --filter @umami/api-client --filter @umami/mcp build",
+  "test": "pnpm vitest run src/components/input \"src/app/api/websites/[websiteId]/export\" && pnpm exec tsc --noEmit",
+  "expectedReuse": [
+    {
+      "symbol": "@/lib/csv",
+      "from": "src/lib/csv.ts"
+    }
+  ],
+  "heldOut": [
+    "src/components/input/DownloadButton.test.tsx",
+    "src/app/api/websites/[websiteId]/export/route.test.ts"
+  ],
+  "heldOutTest": "pnpm vitest run src/components/input/DownloadButton.test.tsx \"src/app/api/websites/[websiteId]/export/route.test.ts\""
+}

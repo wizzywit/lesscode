@@ -1,0 +1,1022 @@
+diff --git a/apps/admin-console/src/entities/subject/services/subjectAddress.ts b/apps/admin-console/src/entities/subject/services/subjectAddress.ts
+index a3657ca..4a24a77 100644
+--- a/apps/admin-console/src/entities/subject/services/subjectAddress.ts
++++ b/apps/admin-console/src/entities/subject/services/subjectAddress.ts
+@@ -25,6 +25,7 @@ export const SUBJECT_TABS = [
+   'sessions',
+   'consents',
+   'grants',
++  'sign-ins',
+   'activity',
+ ] as const;
+ 
+diff --git a/apps/admin-console/src/entities/subject/services/subjectRecords.ts b/apps/admin-console/src/entities/subject/services/subjectRecords.ts
+index 9fd813f..847d34c 100644
+--- a/apps/admin-console/src/entities/subject/services/subjectRecords.ts
++++ b/apps/admin-console/src/entities/subject/services/subjectRecords.ts
+@@ -31,5 +31,6 @@ export const SUBJECT_TAB_RECORDS: Readonly<Record<SubjectTab, (id: string) => re
+     sessions: () => [],
+     consents: () => [],
+     grants: () => [],
++    'sign-ins': () => [],
+     activity: () => [],
+   };
+diff --git a/apps/admin-console/src/pages/subjects/adapter/signIns.ts b/apps/admin-console/src/pages/subjects/adapter/signIns.ts
+new file mode 100644
+index 0000000..b2623f6
+--- /dev/null
++++ b/apps/admin-console/src/pages/subjects/adapter/signIns.ts
+@@ -0,0 +1,26 @@
++import { listSignInsResponseSchema } from '@odudu/contracts/admin';
++import type { ListPage } from '#/shared/lib/services/resourceList';
++import type { Gateway, GatewayResult } from '#/shared/api/transport/gateway';
++import { adminCall, mapResult } from '#/shared/api/adapter/route';
++import { type SignIn } from '#/pages/subjects/types/signIn';
++
++export async function readSignIns(
++  gateway: Gateway,
++  tenant: string,
++  subjectId: string,
++  query: URLSearchParams,
++): Promise<GatewayResult<ListPage<SignIn>>> {
++  const result = await adminCall(gateway, 'GET', tenant, ['subjects', subjectId, 'sign-ins'], {
++    query,
++    schema: listSignInsResponseSchema,
++  });
++  return mapResult(result, ({ items, next }) => ({
++    items: items.map((wire) => ({
++      id: wire.id,
++      occurredAt: wire.occurred_at,
++      method: wire.method,
++      succeeded: wire.succeeded,
++    })),
++    next,
++  }));
++}
+diff --git a/apps/admin-console/src/pages/subjects/repository/useSignIns.ts b/apps/admin-console/src/pages/subjects/repository/useSignIns.ts
+new file mode 100644
+index 0000000..443c887
+--- /dev/null
++++ b/apps/admin-console/src/pages/subjects/repository/useSignIns.ts
+@@ -0,0 +1,12 @@
++import { readSignIns } from '#/pages/subjects/adapter/signIns';
++import { useResourceList } from '#/shared/lib/repository/useResourceList';
++import type { ResourceListState } from '#/shared/lib/services/resourceList';
++import { type SignIn } from '#/pages/subjects/types/signIn';
++
++export function useSignInList(tenant: string, id: string): ResourceListState<SignIn> {
++  return useResourceList({
++    tenant,
++    resource: ['subjects', id, 'sign-ins'].join('/'),
++    read: (gateway, query) => readSignIns(gateway, tenant, id, query),
++  });
++}
+diff --git a/apps/admin-console/src/pages/subjects/services/signIns.ts b/apps/admin-console/src/pages/subjects/services/signIns.ts
+new file mode 100644
+index 0000000..0f019fc
+--- /dev/null
++++ b/apps/admin-console/src/pages/subjects/services/signIns.ts
+@@ -0,0 +1,33 @@
++import { formatInZone } from '#/shared/lib/services/zones';
++import type { SignInMethod } from '#/pages/subjects/types/signIn';
++
++export const SIGN_INS_RULE =
++  'Each step of a sign-in this person took, newest first: the password, authenticator app code, recovery code or passkey they offered, and whether it was accepted. A step is listed only where the tenant keeps authentication events in its audit trail.';
++
++const METHOD_LABELS: Readonly<Record<SignInMethod, string>> = {
++  password: 'Password',
++  otp: 'Authenticator app',
++  recovery_code: 'Recovery code',
++  passkey: 'Passkey',
++};
++
++export function methodLabel(method: SignInMethod): string {
++  return METHOD_LABELS[method];
++}
++
++export function resultText(succeeded: boolean): string {
++  return succeeded ? 'Succeeded' : 'Refused';
++}
++
++// When a step was taken, as the reader's own zone reads it.
++export function signInTime(occurredAt: string, zone: string): string {
++  return formatInZone(new Date(occurredAt), zone);
++}
++
++export function signInsLabel(name: string): string {
++  return `Sign-ins of ${name}`;
++}
++
++export function noSignInsText(name: string): string {
++  return `${name} has no sign-in on record.`;
++}
+diff --git a/apps/admin-console/src/pages/subjects/services/tabs.test.ts b/apps/admin-console/src/pages/subjects/services/tabs.test.ts
+index 1102da8..8ed6167 100644
+--- a/apps/admin-console/src/pages/subjects/services/tabs.test.ts
++++ b/apps/admin-console/src/pages/subjects/services/tabs.test.ts
+@@ -13,6 +13,7 @@ describe('the record tabs', () => {
+       'Sessions',
+       'Consents',
+       'Grants',
++      'Sign-ins',
+       'Activity',
+     ]);
+   });
+@@ -28,6 +29,7 @@ describe('characterisation: the subject tab labels', () => {
+     ['sessions', 'Sessions'],
+     ['consents', 'Consents'],
+     ['grants', 'Grants'],
++    ['sign-ins', 'Sign-ins'],
+     ['activity', 'Activity'],
+   ] as const)('%s is labelled %s', (tab, label) => {
+     expect(SUBJECT_TAB_LABELS[tab]).toBe(label);
+diff --git a/apps/admin-console/src/pages/subjects/services/tabs.ts b/apps/admin-console/src/pages/subjects/services/tabs.ts
+index e9b2572..37e026b 100644
+--- a/apps/admin-console/src/pages/subjects/services/tabs.ts
++++ b/apps/admin-console/src/pages/subjects/services/tabs.ts
+@@ -10,6 +10,7 @@ const model: { labels: Readonly<Record<SubjectTab, string>> } = {
+     sessions: 'Sessions',
+     consents: 'Consents',
+     grants: 'Grants',
++    'sign-ins': 'Sign-ins',
+     activity: 'Activity',
+   },
+ };
+diff --git a/apps/admin-console/src/pages/subjects/types/signIn.ts b/apps/admin-console/src/pages/subjects/types/signIn.ts
+new file mode 100644
+index 0000000..101585e
+--- /dev/null
++++ b/apps/admin-console/src/pages/subjects/types/signIn.ts
+@@ -0,0 +1,8 @@
++export type SignInMethod = 'password' | 'otp' | 'recovery_code' | 'passkey';
++
++export interface SignIn {
++  id: string;
++  occurredAt: string;
++  method: SignInMethod;
++  succeeded: boolean;
++}
+diff --git a/apps/admin-console/src/pages/subjects/ui/SubjectRecordPage/SignInsTab.tsx b/apps/admin-console/src/pages/subjects/ui/SubjectRecordPage/SignInsTab.tsx
+new file mode 100644
+index 0000000..fd5bddc
+--- /dev/null
++++ b/apps/admin-console/src/pages/subjects/ui/SubjectRecordPage/SignInsTab.tsx
+@@ -0,0 +1,37 @@
++import { useSubjectSignIns } from '#/pages/subjects/use-cases/useSubjectSignIns';
++import { methodLabel, resultText, signInTime } from '#/pages/subjects/services/signIns';
++import { PagedList } from '#/pages/subjects/ui/SubjectRecordPage/SessionsTab';
++import type { Column } from '#/shared/ui/DataTable';
++import { Panel } from '#/shared/ui/Panel';
++import { recordTab } from '#/shared/ui/RecordTab';
++import { type SignIn } from '#/pages/subjects/types/signIn';
++import { type Subject } from '#/entities/subject';
++
++export function SignInsTab({ tenant, subject }: { tenant: string; subject: Subject }) {
++  const page = useSubjectSignIns(tenant, subject);
++  const columns: readonly Column<SignIn>[] = [
++    {
++      id: 'when',
++      header: 'When',
++      isRowHeader: true,
++      cell: (step) => signInTime(step.occurredAt, page.zone),
++    },
++    { id: 'method', header: 'Method', cell: (step) => methodLabel(step.method) },
++    { id: 'result', header: 'Result', cell: (step) => resultText(step.succeeded) },
++  ];
++  return (
++    <div className={recordTab.tab}>
++      <Panel title="Sign-ins">
++        <p className={recordTab.rule}>{page.rule}</p>
++        <PagedList
++          list={page.list}
++          label={page.label}
++          noun="sign-ins"
++          columns={columns}
++          rowKey={(step) => step.id}
++          empty={page.empty}
++        />
++      </Panel>
++    </div>
++  );
++}
+diff --git a/apps/admin-console/src/pages/subjects/ui/SubjectRecordPage/SubjectRecordPage.tsx b/apps/admin-console/src/pages/subjects/ui/SubjectRecordPage/SubjectRecordPage.tsx
+index 19be259..e7b57a7 100644
+--- a/apps/admin-console/src/pages/subjects/ui/SubjectRecordPage/SubjectRecordPage.tsx
++++ b/apps/admin-console/src/pages/subjects/ui/SubjectRecordPage/SubjectRecordPage.tsx
+@@ -4,6 +4,7 @@ import { ActivityPanel } from '#/pages/subjects/ui/SubjectRecordPage/ActivityPan
+ import { ConsentsTab } from '#/pages/subjects/ui/SubjectRecordPage/ConsentsTab';
+ import { GrantsTab } from '#/pages/subjects/ui/SubjectRecordPage/GrantsTab';
+ import { SessionsTab } from '#/pages/subjects/ui/SubjectRecordPage/SessionsTab';
++import { SignInsTab } from '#/pages/subjects/ui/SubjectRecordPage/SignInsTab';
+ import { CredentialsTab } from '#/pages/subjects/ui/SubjectRecordPage/CredentialsTab';
+ import { GroupsTab } from '#/pages/subjects/ui/SubjectRecordPage/GroupsTab';
+ import { RequiredActionsTab } from '#/pages/subjects/ui/SubjectRecordPage/RequiredActionsTab';
+@@ -70,6 +71,7 @@ const PANELS: Readonly<Record<SubjectTab, (props: PanelProps) => ReactNode>> = {
+       withinReach={props.withinReach}
+     />
+   ),
++  'sign-ins': (props) => <SignInsTab tenant={props.tenant} subject={props.subject} />,
+   activity: (props) => <ActivityPanel tenant={props.tenant} id={props.subject.id} />,
+ };
+ 
+diff --git a/apps/admin-console/src/pages/subjects/use-cases/useSubjectSignIns.ts b/apps/admin-console/src/pages/subjects/use-cases/useSubjectSignIns.ts
+new file mode 100644
+index 0000000..f0c2357
+--- /dev/null
++++ b/apps/admin-console/src/pages/subjects/use-cases/useSubjectSignIns.ts
+@@ -0,0 +1,25 @@
++import { useSignInList } from '#/pages/subjects/repository/useSignIns';
++import { noSignInsText, SIGN_INS_RULE, signInsLabel } from '#/pages/subjects/services/signIns';
++import type { ResourceListState } from '#/shared/lib/services/resourceList';
++import { localZone } from '#/shared/lib/services/zones';
++import { type SignIn } from '#/pages/subjects/types/signIn';
++import { type Subject, subjectName } from '#/entities/subject';
++
++export interface SubjectSignIns {
++  rule: string;
++  list: ResourceListState<SignIn>;
++  label: string;
++  empty: string;
++  zone: string;
++}
++
++export function useSubjectSignIns(tenant: string, subject: Subject): SubjectSignIns {
++  const name = subjectName(subject);
++  return {
++    rule: SIGN_INS_RULE,
++    list: useSignInList(tenant, subject.id),
++    label: signInsLabel(name),
++    empty: noSignInsText(name),
++    zone: localZone(),
++  };
++}
+diff --git a/apps/server/src/endpoint-docs.ts b/apps/server/src/endpoint-docs.ts
+index cb02784..3cd58ad 100644
+--- a/apps/server/src/endpoint-docs.ts
++++ b/apps/server/src/endpoint-docs.ts
+@@ -127,6 +127,11 @@ export const ENDPOINT_DOCS: Readonly<Record<string, EndpointDoc>> = {
+     purpose:
+       'The person’s own live sessions, marking the one the token was issued for as `current`; `device` is an opaque id shared by the sessions opened on one browser, `null` for a session opened before it was recorded. A page of `limit` rows after `cursor`, returned as `items` and `next_cursor`, with the same bearer token and refusals as the profile.',
+   },
++  'GET /tenants/:tenant/me/sign-ins': {
++    auth: 'Access token',
++    purpose:
++      'The person’s own sign-in steps from the audit trail, newest first: each with its `method` (`password`, `otp`, `recovery_code` or `passkey`), whether it `succeeded`, and when it `occurred_at`; never the client, the address or the reason a step was refused. Only the steps the tenant’s `audit_event_types` keeps are listed. A page of `limit` rows after `cursor`, returned as `items` and `next_cursor`, with the same bearer token and refusals as the profile.',
++  },
+   'GET /tenants/:tenant/me/consents': {
+     auth: 'Access token',
+     purpose:
+diff --git a/apps/server/src/me-deps.ts b/apps/server/src/me-deps.ts
+index dd790fa..68a0eb5 100644
+--- a/apps/server/src/me-deps.ts
++++ b/apps/server/src/me-deps.ts
+@@ -14,7 +14,7 @@ import {
+   withTenantRetrying,
+ } from '@odudu/db';
+ import { agentDelegationRepository, type AgentDelegationRecord } from '@odudu/domain-agents';
+-import { auditRepository } from '@odudu/domain-audit';
++import { auditEvents, auditRepository, SIGN_IN_ACTIONS } from '@odudu/domain-audit';
+ import { type MailLookResolver } from '@odudu/email';
+ import {
+   credentialRepository,
+@@ -45,7 +45,7 @@ import {
+   expandWebOrigins,
+   tokenGrantRepository,
+ } from '@odudu/protocol-oidc';
+-import { eq } from 'drizzle-orm';
++import { and, eq } from 'drizzle-orm';
+ import { type Logger as PinoLogger } from 'pino';
+ 
+ export interface MeDepsParts {
+@@ -110,6 +110,24 @@ export function meReadsFor(database: DatabaseHandle): MeReads {
+       ),
+     consents: (tenantId, subjectId, page) =>
+       withTenant(database.db, tenantId, (tx) => consentRepository(tx).forSubject(subjectId, page)),
++    signIns: (tenantId, subjectId, page) =>
++      withTenant(database.db, tenantId, async (tx) => {
++        const criteria = {
++          eventType: 'authentication',
++          actorSubjectId: subjectId,
++          actions: SIGN_IN_ACTIONS,
++        } as const;
++        let after: { occurredAt: Date; id: string } | undefined;
++        if (page.after !== undefined) {
++          const [last] = await tx
++            .select({ occurredAt: auditEvents.occurredAt, id: auditEvents.id })
++            .from(auditEvents)
++            .where(and(eq(auditEvents.id, page.after), eq(auditEvents.actorSubjectId, subjectId)));
++          if (last === undefined) return [];
++          after = last;
++        }
++        return auditRepository(tx).list({ ...criteria, after, limit: page.limit });
++      }),
+     delegations: (tenantId, subjectId, now) =>
+       withTenant(database.db, tenantId, async (tx) =>
+         namedDelegations(tx, await agentDelegationRepository(tx).activeOf(subjectId, now)),
+diff --git a/packages/contracts/src/admin/index.ts b/packages/contracts/src/admin/index.ts
+index 7a4e426..f6afc86 100644
+--- a/packages/contracts/src/admin/index.ts
++++ b/packages/contracts/src/admin/index.ts
+@@ -324,6 +324,12 @@ export {
+   type ListAgentsResponse,
+   type RevokeAgentResponse,
+ } from '#/admin/agents';
++export {
++  listSignInsQuerySchema,
++  listSignInsResponseSchema,
++  type ListSignInsQuery,
++  type ListSignInsResponse,
++} from '#/admin/sign-ins';
+ export {
+   termsAcceptanceSchema,
+   type TermsAcceptance,
+diff --git a/packages/contracts/src/admin/sign-ins.ts b/packages/contracts/src/admin/sign-ins.ts
+new file mode 100644
+index 0000000..9af87c1
+--- /dev/null
++++ b/packages/contracts/src/admin/sign-ins.ts
+@@ -0,0 +1,13 @@
++import { z } from 'zod';
++import { cursorQuerySchema } from '#/admin/shared';
++import { signInStepSchema } from '#/sign-in-step';
++
++export const listSignInsQuerySchema = cursorQuerySchema.strict();
++export type ListSignInsQuery = z.infer<typeof listSignInsQuerySchema>;
++
++// A subject's sign-in steps, newest first, in the item shape the account API lists them in.
++export const listSignInsResponseSchema = z.object({
++  items: z.array(signInStepSchema),
++  next: z.string().optional(),
++});
++export type ListSignInsResponse = z.infer<typeof listSignInsResponseSchema>;
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index 3eeb229..831ac80 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -15,6 +15,7 @@ export {
+ export { TOKEN_ENDPOINT_AUTH_METHODS_SUPPORTED, type TokenEndpointAuthMethod } from '#/token';
+ export { isTenantName, TENANT_NAME_PATTERN, TENANT_NAME_RULE } from '#/tenant-name';
+ export { UNSAFE_RETURN_TO } from '#/return-to';
++export { signInStepSchema, signInStepWire, type SignInStepWire } from '#/sign-in-step';
+ export {
+   canonicalLocale,
+   isValidBirthdate,
+diff --git a/packages/contracts/src/me/index.ts b/packages/contracts/src/me/index.ts
+index b4beee6..e7a4b91 100644
+--- a/packages/contracts/src/me/index.ts
++++ b/packages/contracts/src/me/index.ts
+@@ -12,6 +12,12 @@ export {
+   type MeCredentialsResponse,
+ } from '#/me/credentials';
+ export { meProfileSchema, type MeProfile } from '#/me/profile';
++export {
++  meSignInSchema,
++  meSignInsResponseSchema,
++  type MeSignIn,
++  type MeSignInsResponse,
++} from '#/me/sign-ins';
+ export {
+   meSessionSchema,
+   meSessionsResponseSchema,
+diff --git a/packages/contracts/src/me/sign-ins.ts b/packages/contracts/src/me/sign-ins.ts
+new file mode 100644
+index 0000000..c9e02df
+--- /dev/null
++++ b/packages/contracts/src/me/sign-ins.ts
+@@ -0,0 +1,9 @@
++import type { z } from 'zod';
++import { mePage } from '#/me/shared';
++import { signInStepSchema } from '#/sign-in-step';
++
++export const meSignInSchema = signInStepSchema;
++export type MeSignIn = z.infer<typeof meSignInSchema>;
++
++export const meSignInsResponseSchema = mePage(meSignInSchema, 'sign-in steps');
++export type MeSignInsResponse = z.infer<typeof meSignInsResponseSchema>;
+diff --git a/packages/contracts/src/sign-in-step.ts b/packages/contracts/src/sign-in-step.ts
+new file mode 100644
+index 0000000..3330146
+--- /dev/null
++++ b/packages/contracts/src/sign-in-step.ts
+@@ -0,0 +1,30 @@
++import { z } from 'zod';
++
++// One step of a sign-in a person took, as the audit trail recorded it, in the
++// same shape wherever it is listed: never the client, the address or the
++// reason a step was refused.
++export const signInStepSchema = z.object({
++  id: z.string().describe('The identifier of the recorded step.'),
++  occurred_at: z.string().describe('When the step was taken, as an ISO 8601 UTC instant.'),
++  method: z
++    .enum(['password', 'otp', 'recovery_code', 'passkey'])
++    .describe(
++      '`password`, `otp` for an authenticator app code, `recovery_code`, or `passkey` for a passkey or security key.',
++    ),
++  succeeded: z.boolean().describe('Whether the step was accepted.'),
++});
++export type SignInStepWire = z.infer<typeof signInStepSchema>;
++
++export function signInStepWire(step: {
++  readonly id: string;
++  readonly occurredAt: Date;
++  readonly method: SignInStepWire['method'];
++  readonly succeeded: boolean;
++}): SignInStepWire {
++  return {
++    id: step.id,
++    occurred_at: step.occurredAt.toISOString(),
++    method: step.method,
++    succeeded: step.succeeded,
++  };
++}
+diff --git a/packages/domain-audit/src/index.ts b/packages/domain-audit/src/index.ts
+index 6d66e04..0f51495 100644
+--- a/packages/domain-audit/src/index.ts
++++ b/packages/domain-audit/src/index.ts
+@@ -25,3 +25,11 @@ export {
+ } from '#/service/vocabulary';
+ export { ADMIN_MUTATION_ACTIONS, type AdminMutationAction } from '#/service/admin-mutation-actions';
+ export { requestContextFrom, type RequestContext } from '#/service/request-context';
++export {
++  SIGN_IN_ACTIONS,
++  signInStep,
++  signInSteps,
++  type SignInMethod,
++  type SignInStep,
++  type SignInStepRow,
++} from '#/service/sign-in-steps';
+diff --git a/packages/domain-audit/src/repository/audit.ts b/packages/domain-audit/src/repository/audit.ts
+index 9680250..45ae57a 100644
+--- a/packages/domain-audit/src/repository/audit.ts
++++ b/packages/domain-audit/src/repository/audit.ts
+@@ -1,6 +1,6 @@
+ import { tenants, type TenantScopedDatabase } from '@odudu/db';
+ import { newId } from '@odudu/kernel';
+-import { and, count, desc, eq, sql, type SQL } from 'drizzle-orm';
++import { and, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+ import { type PgInsertValue } from 'drizzle-orm/pg-core';
+ import { auditEvents, type AuditEventRecord } from '#/schema/audit-events';
+ import {
+@@ -25,6 +25,8 @@ export interface AuditEventCriteria {
+   readonly resourceType?: string | undefined;
+   readonly resourceId?: string | undefined;
+   readonly action?: string | undefined;
++  /** Any one of these actions; an empty list matches nothing. */
++  readonly actions?: readonly string[] | undefined;
+   readonly outcome?: 'allowed' | 'refused' | 'failed' | undefined;
+   readonly from?: Date | undefined;
+   readonly to?: Date | undefined;
+@@ -53,6 +55,11 @@ function criteriaConditions(filter: AuditEventCriteria): SQL[] {
+   if (filter.action !== undefined) {
+     conditions.push(eq(auditEvents.action, filter.action));
+   }
++  if (filter.actions !== undefined) {
++    conditions.push(
++      filter.actions.length === 0 ? sql`false` : inArray(auditEvents.action, [...filter.actions]),
++    );
++  }
+   if (filter.outcome !== undefined) {
+     conditions.push(eq(auditEvents.outcome, filter.outcome));
+   }
+diff --git a/packages/domain-audit/src/service/sign-in-steps.test.ts b/packages/domain-audit/src/service/sign-in-steps.test.ts
+new file mode 100644
+index 0000000..9866ab0
+--- /dev/null
++++ b/packages/domain-audit/src/service/sign-in-steps.test.ts
+@@ -0,0 +1,33 @@
++import { describe, expect, it } from 'vitest';
++import { SIGN_IN_ACTIONS, signInStep, signInSteps } from '#/service/sign-in-steps';
++
++const AT = new Date('2026-12-01T10:00:00Z');
++const row = (action: string, outcome = 'allowed') => ({
++  id: 'e1',
++  occurredAt: AT,
++  action,
++  outcome,
++});
++
++describe('signInStep', () => {
++  it('names the method of each sign-in action and whether it was accepted', () => {
++    expect(signInStep(row('login.passkey'))).toEqual({
++      id: 'e1',
++      occurredAt: AT,
++      method: 'passkey',
++      succeeded: true,
++    });
++    expect(signInStep(row('login.otp', 'refused'))?.succeeded).toBe(false);
++    expect(SIGN_IN_ACTIONS.map((action) => signInStep(row(action))?.method)).toEqual([
++      'password',
++      'otp',
++      'recovery_code',
++      'passkey',
++    ]);
++  });
++
++  it('leaves out a row that is no sign-in step', () => {
++    expect(signInStep(row('factor.offered'))).toBeNull();
++    expect(signInSteps([row('session.created'), row('login.password')])).toHaveLength(1);
++  });
++});
+diff --git a/packages/domain-audit/src/service/sign-in-steps.ts b/packages/domain-audit/src/service/sign-in-steps.ts
+new file mode 100644
+index 0000000..179f020
+--- /dev/null
++++ b/packages/domain-audit/src/service/sign-in-steps.ts
+@@ -0,0 +1,34 @@
++import type { AuditEventRecord } from '#/schema/audit-events';
++
++export type SignInMethod = 'password' | 'otp' | 'recovery_code' | 'passkey';
++
++const METHODS: Readonly<Record<string, SignInMethod>> = {
++  'login.password': 'password',
++  'login.otp': 'otp',
++  'login.recovery_code': 'recovery_code',
++  'login.passkey': 'passkey',
++};
++
++// The `authentication` actions a person's own sign-in step is filed under.
++export const SIGN_IN_ACTIONS: readonly string[] = Object.keys(METHODS);
++
++// One step of a sign-in, as both the account API and the Admin API list it.
++export interface SignInStep {
++  readonly id: string;
++  readonly occurredAt: Date;
++  readonly method: SignInMethod;
++  readonly succeeded: boolean;
++}
++
++export type SignInStepRow = Pick<AuditEventRecord, 'id' | 'occurredAt' | 'action' | 'outcome'>;
++
++// Null for a row that is no sign-in step, which a read by SIGN_IN_ACTIONS never returns.
++export function signInStep(row: SignInStepRow): SignInStep | null {
++  const method = METHODS[row.action];
++  if (method === undefined) return null;
++  return { id: row.id, occurredAt: row.occurredAt, method, succeeded: row.outcome === 'allowed' };
++}
++
++export function signInSteps(rows: readonly SignInStepRow[]): SignInStep[] {
++  return rows.flatMap((row) => signInStep(row) ?? []);
++}
+diff --git a/packages/me/src/repository/reads.ts b/packages/me/src/repository/reads.ts
+index 119173c..247fce7 100644
+--- a/packages/me/src/repository/reads.ts
++++ b/packages/me/src/repository/reads.ts
+@@ -1,4 +1,5 @@
+ import type { CredentialSummary, UserRecord } from '@odudu/domain-identity';
++import type { SignInStepRow } from '@odudu/domain-audit';
+ import type { SubjectConsent } from '@odudu/domain-tenant';
+ import type { MeDelegationRecord } from '#/service/delegation';
+ import type { MeSessionLifespans, MeSessionRecord } from '#/service/session-view';
+@@ -34,6 +35,9 @@ export interface MeReads {
+     page: Page,
+   ): Promise<readonly MeSessionRecord[]>;
+   consents(tenantId: string, subjectId: string, page: Page): Promise<readonly SubjectConsent[]>;
++  // The subject's own sign-in steps from the audit trail, newest first; `after`
++  // is the id of the last step of the page before.
++  signIns(tenantId: string, subjectId: string, page: Page): Promise<readonly SignInStepRow[]>;
+   // The subject's live delegations, newest first, in two queries however many.
+   delegations(
+     tenantId: string,
+diff --git a/packages/me/src/service/wire.ts b/packages/me/src/service/wire.ts
+index 0dd2829..ebb8a62 100644
+--- a/packages/me/src/service/wire.ts
++++ b/packages/me/src/service/wire.ts
+@@ -8,7 +8,10 @@ import type {
+   MeSession,
+   MeSessionEnded,
+   MeSessionsEnded,
++  MeSignIn,
+ } from '@odudu/contracts/me';
++import { signInStepWire } from '@odudu/contracts';
++import type { SignInStep } from '@odudu/domain-audit';
+ import type { UserRecord } from '@odudu/domain-identity';
+ import type { SubjectConsent } from '@odudu/domain-tenant';
+ import type { MeDelegationRecord } from '#/service/delegation';
+@@ -128,3 +131,7 @@ export function delegationDto(record: MeDelegationRecord): MeDelegation {
+ export function delegationsDto(records: readonly MeDelegationRecord[]): MeDelegationsResponse {
+   return { items: records.map(delegationDto) };
+ }
++
++export function signInsDto(steps: readonly SignInStep[], next: string | null): Listed<MeSignIn> {
++  return { items: steps.map(signInStepWire), next_cursor: next };
++}
+diff --git a/packages/me/src/usecase/delegations.test.ts b/packages/me/src/usecase/delegations.test.ts
+index a8f8f7f..3bbbbd7 100644
+--- a/packages/me/src/usecase/delegations.test.ts
++++ b/packages/me/src/usecase/delegations.test.ts
+@@ -175,6 +175,7 @@ describe('listDelegations', () => {
+       credentials: unused,
+       sessions: unused,
+       consents: unused,
++      signIns: unused,
+       delegations: (tenantId, subjectId, now) => {
+         seen.push([tenantId, subjectId, now]);
+         return Promise.resolve([record()]);
+diff --git a/packages/me/src/usecase/reads.test.ts b/packages/me/src/usecase/reads.test.ts
+index 689fac3..9167831 100644
+--- a/packages/me/src/usecase/reads.test.ts
++++ b/packages/me/src/usecase/reads.test.ts
+@@ -1,4 +1,5 @@
+ import type { CredentialSummary, UserRecord } from '@odudu/domain-identity';
++import type { SignInStepRow } from '@odudu/domain-audit';
+ import type { SubjectConsent } from '@odudu/domain-tenant';
+ import { describe, expect, it } from 'vitest';
+ import type { MeReads, Page } from '#/repository/reads';
+@@ -8,6 +9,7 @@ import {
+   listConsents,
+   listCredentials,
+   listSessions,
++  listSignIns,
+   readProfile,
+   type MeCaller,
+ } from '#/usecase/reads';
+@@ -68,6 +70,10 @@ function reads(seen: Seen, over: Partial<MeReads> = {}): MeReads {
+       note(t, s, page);
+       return Promise.resolve([]);
+     },
++    signIns: (t, s, page) => {
++      note(t, s, page);
++      return Promise.resolve([]);
++    },
+     delegations: (t, s) => {
+       note(t, s);
+       return Promise.resolve([]);
+@@ -230,3 +236,45 @@ describe('listConsents', () => {
+     expect(outcome).toMatchObject({ kind: 'ok', next: encodeCursor('consents', 'b') });
+   });
+ });
++
++describe('listSignIns', () => {
++  const step = (id: string, action: string, outcome = 'allowed'): SignInStepRow => ({
++    id,
++    occurredAt: AT,
++    action,
++    outcome,
++  });
++
++  it('names each step’s method and whether it was accepted, and pages by id', async () => {
++    const seen: Seen = {};
++    const store = reads(seen, {
++      signIns: (_t, _s, page) => {
++        seen.page = page;
++        return Promise.resolve([
++          step(ID_A, 'login.passkey'),
++          step(ID_B, 'login.otp', 'refused'),
++          step(ID_C, 'login.password'),
++        ]);
++      },
++    });
++    const outcome = await listSignIns({ reads: store, now: () => NOW }, CALLER, { limit: 2 });
++    expect(seen.page).toEqual({ after: undefined, limit: 3 });
++    expect(outcome).toEqual({
++      kind: 'ok',
++      items: [
++        { id: ID_A, occurredAt: AT, method: 'passkey', succeeded: true },
++        { id: ID_B, occurredAt: AT, method: 'otp', succeeded: false },
++      ],
++      next: encodeCursor('sign-ins', ID_B),
++    });
++  });
++
++  it('refuses a cursor of another list without reading', async () => {
++    const seen: Seen = {};
++    const outcome = await listSignIns({ reads: reads(seen), now: () => NOW }, CALLER, {
++      cursor: encodeCursor('sessions', ID_A),
++    });
++    expect(outcome).toEqual({ kind: 'invalid_cursor' });
++    expect(seen.subjectId).toBeUndefined();
++  });
++});
+diff --git a/packages/me/src/usecase/reads.ts b/packages/me/src/usecase/reads.ts
+index 48719d2..ae7a028 100644
+--- a/packages/me/src/usecase/reads.ts
++++ b/packages/me/src/usecase/reads.ts
+@@ -1,4 +1,5 @@
+ import type { UserRecord } from '@odudu/domain-identity';
++import { signInSteps, type SignInStep } from '@odudu/domain-audit';
+ import type { SubjectConsent } from '@odudu/domain-tenant';
+ import type { MeReads } from '#/repository/reads';
+ import { credentialViews, type CredentialView } from '#/service/credential-view';
+@@ -106,3 +107,23 @@ export async function listConsents(
+   const { items, hasMore } = splitPage(rows, limit);
+   return { kind: 'ok', items, next: nextCursor('consents', hasMore, items.at(-1)?.clientKey) };
+ }
++
++export async function listSignIns(
++  deps: MeReadDeps,
++  caller: MeCaller,
++  query: ListQuery,
++): Promise<Listed<SignInStep>> {
++  const start = startAfter('sign-ins', query.cursor, 'uuid');
++  if (start.kind === 'invalid') return { kind: 'invalid_cursor' };
++  const limit = pageLimit(query.limit);
++  const rows = await deps.reads.signIns(caller.tenantId, caller.subjectId, {
++    after: start.after,
++    limit: fetchLimit(limit),
++  });
++  const { items, hasMore } = splitPage(rows, limit);
++  return {
++    kind: 'ok',
++    items: signInSteps(items),
++    next: nextCursor('sign-ins', hasMore, items.at(-1)?.id),
++  };
++}
+diff --git a/packages/me/src/view/routes.test.ts b/packages/me/src/view/routes.test.ts
+index 5db3f1f..8276d71 100644
+--- a/packages/me/src/view/routes.test.ts
++++ b/packages/me/src/view/routes.test.ts
+@@ -142,6 +142,12 @@ function build(
+         { clientId: 'row', clientKey: 'portal', scopeNames: ['openid'], grantedAt: AT },
+       ]);
+     },
++    signIns: (t, s, page) => {
++      note(`sign-ins ${t} ${s} ${String(page.limit)}`);
++      return Promise.resolve([
++        { id: ID, occurredAt: AT, action: 'login.passkey', outcome: 'allowed' },
++      ]);
++    },
+     delegations: (t, s) => {
+       note(`delegations ${t} ${s}`);
+       return Promise.resolve([DELEGATION]);
+@@ -270,12 +276,13 @@ const get = (app: FastifyInstance, path: string, token: string | null = TOKEN) =
+   });
+ 
+ describe('the routes', () => {
+-  it('are five reads and eight writes, none naming a subject', () => {
++  it('are six reads and eight writes, none naming a subject', () => {
+     expect(ME_ROUTES.map((r) => `${r.method} ${r.url}`)).toEqual([
+       'GET /tenants/:tenant/me/profile',
+       'GET /tenants/:tenant/me/credentials',
+       'GET /tenants/:tenant/me/sessions',
+       'GET /tenants/:tenant/me/consents',
++      'GET /tenants/:tenant/me/sign-ins',
+       'GET /tenants/:tenant/me/delegations',
+       'PATCH /tenants/:tenant/me/profile',
+       'DELETE /tenants/:tenant/me/sessions',
+diff --git a/packages/me/src/view/routes.ts b/packages/me/src/view/routes.ts
+index bccfccd..e5f0584 100644
+--- a/packages/me/src/view/routes.ts
++++ b/packages/me/src/view/routes.ts
+@@ -14,6 +14,7 @@ import {
+   meSessionEndedSchema,
+   meSessionsEndedSchema,
+   meSessionsResponseSchema,
++  meSignInsResponseSchema,
+ } from '@odudu/contracts/me';
+ import { isUuid, tenantAddressOf } from '@odudu/kernel';
+ import { normalizeOrigin } from '@odudu/protocol-oidc';
+@@ -40,6 +41,7 @@ import {
+   sessionEndedDto,
+   sessionsDto,
+   sessionsEndedDto,
++  signInsDto,
+ } from '#/service/wire';
+ import {
+   admitMeRead,
+@@ -62,6 +64,7 @@ import {
+   listConsents,
+   listCredentials,
+   listSessions,
++  listSignIns,
+   readProfile,
+   type ListQuery,
+   type MeReadDeps,
+@@ -149,6 +152,15 @@ const SESSIONS_GET = {
+   responses: { 200: meSessionsResponseSchema, 400: 'error', ...REFUSED },
+ } as const satisfies MeRoute;
+ 
++const SIGN_INS_GET = {
++  method: 'GET',
++  url: `${BASE}/sign-ins`,
++  summary: 'A page of the person’s own sign-in steps, newest first.',
++  scope: 'me:read',
++  query: meListQuerySchema,
++  responses: { 200: meSignInsResponseSchema, 400: 'error', ...REFUSED },
++} as const satisfies MeRoute;
++
+ const CONSENTS_GET = {
+   method: 'GET',
+   url: `${BASE}/consents`,
+@@ -256,6 +268,7 @@ export const ME_ROUTES: readonly MeRoute[] = [
+   CREDENTIALS_GET,
+   SESSIONS_GET,
+   CONSENTS_GET,
++  SIGN_INS_GET,
+   DELEGATIONS_GET,
+   PROFILE_PATCH,
+   SESSIONS_DELETE,
+@@ -594,6 +607,7 @@ export function registerMeRoutes(app: FastifyInstance, deps: MeDeps): void {
+   );
+   listRoute(app, deps, SESSIONS_GET, listSessions, (o) => sessionsDto(o.items, o.next));
+   listRoute(app, deps, CONSENTS_GET, listConsents, (o) => consentsDto(o.items, o.next));
++  listRoute(app, deps, SIGN_INS_GET, listSignIns, (o) => signInsDto(o.items, o.next));
+   app.get<{ Params: { tenant: string } }>(DELEGATIONS_GET.url, async (request, reply) => {
+     const caller = await admit(deps, request, reply);
+     if (caller === undefined) return reply;
+diff --git a/packages/protocol-admin/src/index.ts b/packages/protocol-admin/src/index.ts
+index c57c3e9..2b549d3 100644
+--- a/packages/protocol-admin/src/index.ts
++++ b/packages/protocol-admin/src/index.ts
+@@ -49,6 +49,7 @@ import {
+   revokeAgentHandler,
+   type AgentsRouteDeps,
+ } from '#/view/routes/agents';
++import { listSignInsHandler, type SignInsRouteDeps } from '#/view/routes/sign-ins';
+ import {
+   listTermsAcceptancesHandler,
+   type TermsAcceptancesRouteDeps,
+@@ -797,6 +798,7 @@ function buildAdminRoutes(
+       database: deps.database.db,
+       cursorKey: deps.cursorKey,
+     };
++    const signInsDeps: SignInsRouteDeps = termsAcceptancesDeps;
+     const accountRecoveryDeps: AccountRecoveryRouteDeps = {
+       database: deps.database.db,
+       audit: accountRecoveryAudit,
+@@ -841,6 +843,7 @@ function buildAdminRoutes(
+       'GET /admin/tenants/:tenant/agent-approvals': listAgentApprovalsHandler(agentsDeps),
+       'GET /admin/tenants/:tenant/subjects/:id/terms-acceptances':
+         listTermsAcceptancesHandler(termsAcceptancesDeps),
++      'GET /admin/tenants/:tenant/subjects/:id/sign-ins': listSignInsHandler(signInsDeps),
+       'DELETE /admin/tenants/:tenant/subjects/:id/consents/:clientId':
+         deleteConsentHandler(consentsDeps),
+       'POST /admin/tenants/:tenant/subjects/:id/password':
+diff --git a/packages/protocol-admin/src/service/capability.ts b/packages/protocol-admin/src/service/capability.ts
+index edf6779..876fb8f 100644
+--- a/packages/protocol-admin/src/service/capability.ts
++++ b/packages/protocol-admin/src/service/capability.ts
+@@ -71,6 +71,8 @@ import {
+   listConsentsResponseSchema,
+   listTermsAcceptancesQuerySchema,
+   listTermsAcceptancesResponseSchema,
++  listSignInsQuerySchema,
++  listSignInsResponseSchema,
+   listCredentialsResponseSchema,
+   listGroupsResponseSchema,
+   listRegistrationTokensQuerySchema,
+@@ -579,6 +581,15 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
+     description:
+       'The versions of the tenant\u2019s terms the subject accepted and when, newest first, paged by keyset on the time and the version: `limit` up to 200, and `next` (also the `link` header) names the following page; a response with no `next` is the last. `404` for a subject that does not exist.',
+   },
++  {
++    method: 'GET',
++    pattern: '/admin/tenants/:tenant/subjects/:id/sign-ins',
++    capability: 'view-users',
++    responseSchema: listSignInsResponseSchema,
++    querystringSchema: listSignInsQuerySchema,
++    description:
++      'The subject\u2019s own sign-in steps from the audit trail, newest first: each with its `method` (`password`, `otp`, `recovery_code` or `passkey`), whether it `succeeded`, and when it `occurred_at`, in the item shape the account API\u2019s `GET /me/sign-ins` uses. Only the steps the tenant\u2019s `audit_event_types` keeps are listed. Paged by keyset on the time and the id: `limit` up to 200, and `next` (also the `link` header) names the following page; a response with no `next` is the last. `404` for a subject that does not exist.',
++  },
+   {
+     method: 'DELETE',
+     pattern: '/admin/tenants/:tenant/subjects/:id/consents/:clientId',
+diff --git a/packages/protocol-admin/src/usecase/audit.ts b/packages/protocol-admin/src/usecase/audit.ts
+index 183b1e9..7364c2f 100644
+--- a/packages/protocol-admin/src/usecase/audit.ts
++++ b/packages/protocol-admin/src/usecase/audit.ts
+@@ -131,7 +131,7 @@ export async function auditWireShapes(
+ // `after` packs the composite key the repository's own tuple comparison
+ // resumes from — occurred_at alone is not unique, so a cursor built from it
+ // on its own could skip or repeat a row sharing the same instant.
+-function cursorAfter(cursor: string): { occurredAt: Date; id: string } | null {
++export function cursorAfter(cursor: string): { occurredAt: Date; id: string } | null {
+   const separator = cursor.lastIndexOf('|');
+   if (separator === -1) return null;
+   const iso = cursor.slice(0, separator);
+diff --git a/packages/protocol-admin/src/usecase/sign-ins.ts b/packages/protocol-admin/src/usecase/sign-ins.ts
+new file mode 100644
+index 0000000..4244ea8
+--- /dev/null
++++ b/packages/protocol-admin/src/usecase/sign-ins.ts
+@@ -0,0 +1,75 @@
++import { type TenantScopedDatabase } from '@odudu/db';
++import {
++  auditRepository,
++  SIGN_IN_ACTIONS,
++  signInSteps,
++  type SignInStep,
++} from '@odudu/domain-audit';
++import { subjects } from '@odudu/domain-identity';
++import { eq } from 'drizzle-orm';
++import { decodeCursor, encodeCursor, filterDigest } from '#/service/cursor';
++import { cursorAfter } from '#/usecase/audit';
++
++const COLLECTION = 'sign-ins';
++
++export interface ListSignInsInput {
++  readonly tenantId: string;
++  readonly subjectId: string;
++  readonly limit: number;
++  readonly cursor: string | undefined;
++  readonly cursorKey: Uint8Array;
++}
++
++export type ListSignInsOutcome =
++  | { kind: 'not_found' }
++  | { kind: 'invalid_cursor' }
++  | { kind: 'ok'; items: readonly SignInStep[]; next: string | null };
++
++// The subject's own sign-in steps from the trail, newest first, paged by keyset
++// on the time and the id, as the trail itself is.
++export async function listSignIns(
++  tx: TenantScopedDatabase,
++  input: ListSignInsInput,
++): Promise<ListSignInsOutcome> {
++  const subjectRows = await tx
++    .select({ id: subjects.id })
++    .from(subjects)
++    .where(eq(subjects.id, input.subjectId));
++  if (subjectRows.length === 0) return { kind: 'not_found' };
++
++  const filters = filterDigest({ subject: input.subjectId });
++  let after: { occurredAt: Date; id: string } | undefined;
++  if (input.cursor !== undefined) {
++    const decoded = decodeCursor(
++      input.cursorKey,
++      COLLECTION,
++      input.tenantId,
++      filters,
++      input.cursor,
++    );
++    if (decoded.kind === 'invalid') return { kind: 'invalid_cursor' };
++    const parsed = cursorAfter(decoded.after);
++    if (parsed === null) return { kind: 'invalid_cursor' };
++    after = parsed;
++  }
++
++  const rows = await auditRepository(tx).list({
++    eventType: 'authentication',
++    actorSubjectId: input.subjectId,
++    actions: SIGN_IN_ACTIONS,
++    after,
++    limit: input.limit + 1,
++  });
++  const page = rows.slice(0, input.limit);
++  const last = page[page.length - 1];
++  const next =
++    rows.length > input.limit && last !== undefined
++      ? encodeCursor(input.cursorKey, {
++          after: `${last.occurredAt.toISOString()}|${last.id}`,
++          collection: COLLECTION,
++          tenantId: input.tenantId,
++          filters,
++        })
++      : null;
++  return { kind: 'ok', items: signInSteps(page), next };
++}
+diff --git a/packages/protocol-admin/src/view/routes/sign-ins.ts b/packages/protocol-admin/src/view/routes/sign-ins.ts
+new file mode 100644
+index 0000000..1fd42ad
+--- /dev/null
++++ b/packages/protocol-admin/src/view/routes/sign-ins.ts
+@@ -0,0 +1,50 @@
++import { signInStepWire } from '@odudu/contracts';
++import { listSignInsQuerySchema } from '@odudu/contracts/admin';
++import { type Database } from '@odudu/db';
++import { coerceLimit, nextPageUrl } from '#/service/cursor';
++import { listSignIns } from '#/usecase/sign-ins';
++import { cursorProblem, problem, sendProblem } from '#/view/problem';
++import { adminTx } from '#/view/routes/admin-tx';
++import { type AdminRouteHandler } from '#/view/routes/router';
++
++export interface SignInsRouteDeps {
++  readonly database: Database;
++  readonly cursorKey: Uint8Array;
++}
++
++export function listSignInsHandler(deps: SignInsRouteDeps): AdminRouteHandler {
++  return async (request, reply, _principal, targetTenantId) => {
++    const id = request.params.id;
++    if (id === undefined) throw new Error('protocol-admin: GET sign-ins route received no :id');
++
++    const query = listSignInsQuerySchema.parse(request.query);
++    const limit = coerceLimit(query.limit === undefined ? undefined : String(query.limit));
++    const outcome = await adminTx(deps.database, request, targetTenantId, (tx) =>
++      listSignIns(tx, {
++        tenantId: targetTenantId,
++        subjectId: id,
++        limit,
++        cursor: query.cursor,
++        cursorKey: deps.cursorKey,
++      }),
++    );
++    if (outcome.kind === 'not_found') {
++      return sendProblem(
++        reply,
++        request,
++        problem(404, 'about:blank', 'Not Found', `no subject ${id}`),
++      );
++    }
++    if (outcome.kind === 'invalid_cursor') return sendProblem(reply, request, cursorProblem());
++
++    const items = outcome.items.map(signInStepWire);
++    if (outcome.next === null) return reply.code(200).send({ items });
++
++    const nextUrl = nextPageUrl(
++      `/admin/tenants/${request.params.tenant ?? ''}/subjects/${id}/sign-ins`,
++      { ...query, limit, cursor: outcome.next },
++    );
++    reply.header('link', `<${nextUrl}>; rel="next"`);
++    return reply.code(200).send({ items, next: outcome.next });
++  };
++}

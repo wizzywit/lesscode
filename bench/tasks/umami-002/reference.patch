@@ -1,0 +1,63 @@
+diff --git a/src/app/api/websites/[websiteId]/segments/route.ts b/src/app/api/websites/[websiteId]/segments/route.ts
+index da75deb..71dade5 100644
+--- a/src/app/api/websites/[websiteId]/segments/route.ts
++++ b/src/app/api/websites/[websiteId]/segments/route.ts
+@@ -2,7 +2,12 @@ import { z } from 'zod';
+ import { uuid } from '@/lib/crypto';
+ import { getQueryFilters, parseRequest } from '@/lib/request';
+ import { badRequest, json, unauthorized } from '@/lib/response';
+-import { searchParams, segmentParamSchema, segmentTypeParam } from '@/lib/schema';
++import {
++  searchParams,
++  segmentParamSchema,
++  segmentTypeParam,
++  sortingParams,
++} from '@/lib/schema';
+ import { canUpdateWebsite, canViewSharedWebsiteFilters } from '@/permissions';
+ import { createSegment, getWebsiteSegments } from '@/queries/prisma';
+ 
+@@ -13,6 +18,7 @@ export async function GET(
+   const schema = z.object({
+     type: segmentTypeParam,
+     ...searchParams,
++    ...sortingParams,
+   });
+ 
+   const { auth, query, error } = await parseRequest(request, schema);
+diff --git a/src/queries/prisma/segment.ts b/src/queries/prisma/segment.ts
+index 6f00d47..d529b90 100644
+--- a/src/queries/prisma/segment.ts
++++ b/src/queries/prisma/segment.ts
+@@ -1,7 +1,10 @@
+ import type { Prisma, Segment } from '@/generated/prisma/client';
+ import prisma from '@/lib/prisma';
++import { sanitizeSortFilters } from '@/lib/sort';
+ import type { PageResult, QueryFilters } from '@/lib/types';
+ 
++const SEGMENT_SORT_FIELDS = ['name', 'createdAt', 'updatedAt'] as const;
++
+ async function findSegment(criteria: Prisma.SegmentFindUniqueArgs) {
+   return prisma.client.segment.findUnique(criteria);
+ }
+@@ -16,9 +19,10 @@ export async function getSegment(segmentId: string) {
+ 
+ export async function getSegments(
+   criteria: Prisma.SegmentFindManyArgs,
+-  filters: QueryFilters,
++  filters: QueryFilters = {},
+ ): Promise<PageResult<Segment[]>> {
+-  const { search } = filters;
++  const sortFilters = sanitizeSortFilters(filters, SEGMENT_SORT_FIELDS);
++  const { search } = sortFilters;
+   const { getSearchParameters, pagedQuery } = prisma;
+ 
+   const where: Prisma.SegmentWhereInput = {
+@@ -30,7 +34,7 @@ export async function getSegments(
+     ]),
+   };
+ 
+-  return pagedQuery('segment', { ...criteria, where }, filters);
++  return pagedQuery('segment', { ...criteria, where }, sortFilters);
+ }
+ 
+ export async function getWebsiteSegment(websiteId: string, segmentId: string) {

@@ -1,0 +1,25 @@
+{
+  "id": "umami-006",
+  "repo": "https://github.com/umami-software/umami.git",
+  "commit": "dbb8d606fbd4e99220fb83bcb4abad3e0f97f42a",
+  "prompt": "In a team's settings, the members table shows each member's username and role. Add a column that shows when each person joined the team as relative time, for example \"3 days ago\" or \"5 minutes ago\", with the exact date and time on hover. Use the existing \"Created\" label for the column header. The table is `TeamMembersTable` in `src/app/(main)/teams/[teamId]/TeamMembersTable.tsx`; the member rows already carry `createdAt`. Add tests.",
+  "setup": "pnpm install --frozen-lockfile && DATABASE_URL=postgresql://localhost/x pnpm exec prisma generate && pnpm --filter @umami/api-client --filter @umami/mcp build",
+  "test": "pnpm vitest run \"src/app/(main)/teams\" src/components/common && pnpm exec tsc --noEmit",
+  "expectedReuse": [
+    {
+      "symbol": "DateDistance",
+      "from": "src/components/common/DateDistance.tsx",
+      "alternatives": [
+        "formatDistanceToNow",
+        "formatDistanceToNowStrict",
+        "formatDistance",
+        "formatDistanceStrict",
+        "RelativeTimeFormat"
+      ]
+    }
+  ],
+  "heldOut": [
+    "src/app/(main)/teams/[teamId]/TeamMembersTable.test.tsx"
+  ],
+  "heldOutTest": "pnpm vitest run \"src/app/(main)/teams/[teamId]/TeamMembersTable.test.tsx\""
+}

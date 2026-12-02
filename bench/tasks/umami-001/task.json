@@ -1,0 +1,18 @@
+{
+  "id": "umami-001",
+  "repo": "https://github.com/umami-software/umami.git",
+  "commit": "dbb8d606fbd4e99220fb83bcb4abad3e0f97f42a",
+  "prompt": "On PostgreSQL, the search box on a website's Sessions list and on its Replays list treats `%` and `_` in the typed text as wildcards: searching for `user_1` also finds `userA1`, and searching for `%` matches every session. Make both searches match the typed text literally (backslashes included), anywhere in the value and case-insensitively, as they already do for ordinary text. ClickHouse already matches literally, so leave it as it is. The searches are built in `getWebsiteSessions` (`src/queries/sql/sessions/getWebsiteSessions.ts`) and `getSessionReplays` (`src/queries/sql/replays/getSessionReplays.ts`). Add tests.",
+  "setup": "pnpm install --frozen-lockfile && DATABASE_URL=postgresql://localhost/x pnpm exec prisma generate && pnpm --filter @umami/api-client --filter @umami/mcp build",
+  "test": "pnpm vitest run src/queries/sql/sessions src/queries/sql/replays src/queries/sql/getValues.test.ts && pnpm exec tsc --noEmit",
+  "expectedReuse": [
+    {
+      "symbol": "escapeLikeValue",
+      "from": "src/lib/search.ts"
+    }
+  ],
+  "heldOut": [
+    "src/queries/sql/sessions/search-text.test.ts"
+  ],
+  "heldOutTest": "pnpm vitest run src/queries/sql/sessions/search-text.test.ts"
+}

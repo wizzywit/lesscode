@@ -1,0 +1,18 @@
+{
+  "id": "odudu-004",
+  "repo": "https://github.com/wizzywit/odudu.git",
+  "commit": "ae570a8ef59c5d49b2d4e79c5097e68ca46791c0",
+  "prompt": "Support staff working from a subject's Profile tab in the admin console often call or message the person, and want to know what time it is for them right now, from the person's `zoneinfo` claim. Add `localTimeLine(zoneinfo: string | null, now: Date): string | null` to `apps/admin-console/src/pages/subjects/services/claims.ts`. It returns a line such as \"Local time: 2026-12-01 14:03:05 Africa/Lagos (UTC+01:00)\": the date and the time to the second on a 24-hour clock as they read in that zone, the zone's name, and its offset from UTC at that moment, daylight saving time included (\"UTC+05:30\", \"UTC-04:00\", \"UTC+00:00\"). It returns null when the subject has no zone or the value is not a time zone. Show the line under the Time zone field on the Profile tab, and add tests.",
+  "setup": "pnpm install --frozen-lockfile",
+  "test": "pnpm vitest run --project dom apps/admin-console/src/pages/subjects/services apps/admin-console/src/pages/subjects/ui/SubjectRecordPage/ProfileTab && pnpm --filter @odudu/admin-console typecheck",
+  "expectedReuse": [
+    {
+      "symbol": "formatInZone",
+      "from": "apps/admin-console/src/shared/lib/services/zones.ts"
+    }
+  ],
+  "heldOut": [
+    "apps/admin-console/src/pages/subjects/services/subjectClock.test.ts"
+  ],
+  "heldOutTest": "pnpm vitest run --project dom apps/admin-console/src/pages/subjects/services/subjectClock.test.ts"
+}

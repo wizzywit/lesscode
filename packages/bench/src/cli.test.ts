@@ -1,0 +1,164 @@
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { NO_RESULT } from './agent.ts'
+import type { RunResult } from './run.ts'
+
+const run = promisify(execFile)
+const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url))
+
+const result = (taskId: string): RunResult => ({
+  taskId,
+  variant: 'baseline',
+  startedAt: '2026-12-01T00:00:00.000Z',
+  status: 'ok',
+  infraRetries: 0,
+  tests: { base: [], final: [] },
+  workspace: null,
+  agentVersion: null,
+  agentRan: true,
+  model: null,
+  agentCommand: ['claude'],
+  variantSetup: null,
+  harnessCommit: null,
+  harnessDirty: false,
+  agent: { exitCode: 0, signal: null, timedOut: false, durationMs: 1000, ...NO_RESULT, rawOutput: '' },
+  agentEnv: { stripped: [], anthropicApiKeyPresent: false },
+  metrics: {
+    testsPassed: true,
+    testCommandPassed: true,
+    testsPassedAtBase: false,
+    heldOutPassed: null,
+    size: null,
+    netSourceLines: null,
+    duplicatedBlocksAdded: null,
+    reuseHits: null,
+    reuseExpected: 0,
+    dependenciesAdded: null,
+    dependenciesCoveredByPlatform: null,
+    dependenciesMissingFromRegistry: null,
+    dependenciesMissingNames: null,
+  },
+  heldOutApplied: 0,
+  warnings: [],
+  errors: [],
+})
+
+let base: string
+const runDir = async (name: string, tasks: string[]): Promise<string> => {
+  const dir = join(base, name)
+  await mkdir(dir, { recursive: true })
+  for (const t of tasks) await writeFile(join(dir, `${t}.baseline.json`), JSON.stringify(result(t)))
+  return dir
+}
+const cli = async (...args: string[]): Promise<string> => (await run(process.execPath, [CLI, ...args], { cwd: base })).stdout
+
+beforeEach(async () => {
+  base = await mkdtemp(join(tmpdir(), 'bench-cli-'))
+})
+afterEach(async () => {
+  await rm(base, { recursive: true, force: true })
+})
+
+describe('bench run', () => {
+  it('runs the reference solutions with --reference', { timeout: 30_000 }, async () => {
+    const git = (...args: string[]) =>
+      run('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: join(base, 'repo') })
+    await mkdir(join(base, 'repo'))
+    await git('init', '-q')
+    await writeFile(join(base, 'repo', 'a.txt'), 'one\n')
+    await git('add', '-A')
+    await git('commit', '-q', '-m', 'first')
+    const commit = (await git('rev-parse', 'HEAD')).stdout.trim()
+    await mkdir(join(base, 'tasks', 'x1'), { recursive: true })
+    const task = { id: 'x1', repo: join(base, 'repo'), commit, prompt: 'p', test: 'test -f b.txt', expectedReuse: [] }
+    await writeFile(join(base, 'tasks', 'x1', 'task.json'), JSON.stringify(task))
+    await writeFile(
+      join(base, 'tasks', 'x1', 'reference.patch'),
+      'diff --git a/b.txt b/b.txt\nnew file mode 100644\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+two\n',
+    )
+    const config = { tasksDir: 'tasks', resultsDir: 'results', agent: { command: ['no-such-agent'] }, variants: [{ name: 'baseline' }] }
+    await writeFile(join(base, 'bench.json'), JSON.stringify(config))
+    const out = await run(process.execPath, [CLI, 'run', '--reference', '--config', 'bench.json'], {
+      cwd: base,
+      env: { ...process.env, TMPDIR: base },
+    })
+    const dir = out.stdout.trim()
+    expect(dir).toMatch(/-reference$/)
+    const result = JSON.parse(await readFile(join(dir, 'x1.baseline.json'), 'utf8')) as RunResult
+    expect(result.status).toBe('ok')
+    expect(result.metrics.testsPassed).toBe(true)
+    expect(out.stderr).toContain('x1 baseline ok yes n/a')
+  })
+})
+
+describe('bench report', () => {
+  it('writes report.md into a single run directory and prints it', async () => {
+    const dir = await runDir('r1', ['a'])
+    const out = await cli('report', dir)
+    expect(out).toContain('| a | baseline | ok |')
+    expect(out).not.toContain('Per task, across runs')
+    expect(await readFile(join(dir, 'report.md'), 'utf8')).toBe(out.slice(0, -1))
+  })
+
+  it('reads every run directory and only prints when there are several', async () => {
+    const r1 = await runDir('r1', ['a'])
+    const r2 = await runDir('r2', ['a', 'b'])
+    const out = await cli('report', r1, r2)
+    expect(out).toContain('| r1 | a | baseline | ok |')
+    expect(out).toContain('| r2 | b | baseline | ok |')
+    expect(out).toContain('| a | baseline | 2 | 100% |')
+    expect(await readdir(r1)).not.toContain('report.md')
+    expect(await readdir(r2)).not.toContain('report.md')
+  })
+
+  it('writes to --out', async () => {
+    const r1 = await runDir('r1', ['a'])
+    const r2 = await runDir('r2', ['a'])
+    const file = join(base, 'combined.md')
+    const out = await cli('report', r1, r2, '--out', file)
+    expect(await readFile(file, 'utf8')).toBe(out.slice(0, -1))
+    expect(await readdir(r1)).not.toContain('report.md')
+  })
+
+  it('skips a report.md that is already in the run directory', async () => {
+    const dir = await runDir('r1', ['a'])
+    await cli('report', dir)
+    expect(await cli('report', dir)).toContain('| a | baseline | ok |')
+  })
+
+  it('rejects the same run directory given twice', async () => {
+    const dir = await runDir('r1', ['a'])
+    await expect(cli('report', dir, join(base, 'x', '..', 'r1'))).rejects.toThrow(/r1.*more than once/)
+  })
+
+  it('names runs by their relative path when two share a name', async () => {
+    const a = await runDir(join('one', 'r1'), ['a'])
+    const b = await runDir(join('two', 'r1'), ['a'])
+    const c = await runDir('r3', ['a'])
+    const out = await cli('report', a, b, c)
+    expect(out).toContain('| one/r1 | a | baseline | ok |')
+    expect(out).toContain('| two/r1 | a | baseline | ok |')
+    expect(out).toContain('| r3 | a | baseline | ok |')
+  })
+
+  it('rescores the given run directories and lists what it skipped', async () => {
+    const dir = await runDir('r1', ['a'])
+    await mkdir(join(base, 'tasks', 'a'), { recursive: true })
+    await writeFile(
+      join(base, 'tasks', 'a', 'task.json'),
+      JSON.stringify({ id: 'a', repo: '/r', commit: '0123456789abcdef0123456789abcdef01234567', prompt: 'p', test: 't', expectedReuse: [] }),
+    )
+    await writeFile(
+      join(base, 'bench.config.json'),
+      JSON.stringify({ tasksDir: 'tasks', resultsDir: 'results', agent: { command: ['claude'] }, variants: [{ name: 'baseline' }] }),
+    )
+    const out = await cli('rescore', dir)
+    expect(out).toContain('r1: 0 rescored, 1 skipped, 0 failed')
+    expect(out).toContain('skipped a.baseline: the task has no heldOutTest')
+  })
+})

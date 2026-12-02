@@ -1,0 +1,38 @@
+diff --git a/packages/element/src/sizeHelpers.ts b/packages/element/src/sizeHelpers.ts
+index 30c0d2a..76a1367 100644
+--- a/packages/element/src/sizeHelpers.ts
++++ b/packages/element/src/sizeHelpers.ts
+@@ -9,7 +9,7 @@ import {
+   type Radians,
+ } from "@excalidraw/math";
+ 
+-import { pointsEqual } from "@excalidraw/math";
++import { pointsEqual, polygonArea } from "@excalidraw/math";
+ 
+ import type { AppState, Offsets, Zoom } from "@excalidraw/excalidraw/types";
+ 
+@@ -282,3 +282,24 @@ export const getNormalizedDimensions = (
+ 
+   return ret;
+ };
++
++/**
++ * The area a shape covers in scene units, ignoring rounded corners and
++ * stroke width. Lines and freedraw strokes count the region their points
++ * enclose, closed back to the first point. `null` for other element types.
++ */
++export const getElementArea = (element: ExcalidrawElement): number | null => {
++  switch (element.type) {
++    case "rectangle":
++      return element.width * element.height;
++    case "diamond":
++      return (element.width * element.height) / 2;
++    case "ellipse":
++      return Math.PI * (element.width / 2) * (element.height / 2);
++    case "line":
++    case "freedraw":
++      return polygonArea(element.points);
++    default:
++      return null;
++  }
++};

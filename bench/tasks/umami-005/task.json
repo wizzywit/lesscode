@@ -1,0 +1,28 @@
+{
+  "id": "umami-005",
+  "repo": "https://github.com/umami-software/umami.git",
+  "commit": "dbb8d606fbd4e99220fb83bcb4abad3e0f97f42a",
+  "prompt": "On a website's Sessions page, add a \"Visit duration\" panel below the sessions table that shows how many visits fell into each length bucket for the selected date range and filters: under 10 seconds, 10-30 seconds, 30 seconds to 1 minute, 1-3 minutes, 3-10 minutes, 10-30 minutes, and 30 minutes or more. A visit's length is the time between its first and last pageview or event, the same measure the overview uses for visit duration. Pieces:\n\n- `src/lib/visit-duration.ts` exports `VISIT_DURATION_BUCKETS = [0, 10, 30, 60, 180, 600, 1800]` (each bucket's lower bound in seconds) and `getVisitDurationLabel(index)`, which returns `0s–10s`, `10s–30s`, `30s–1m`, `1m–3m`, `3m–10m`, `10m–30m` and `30m+` (with an en dash).\n- `getVisitDurations(websiteId, filters)` in `src/queries/sql/sessions/getVisitDurations.ts`, exported from `@/queries/sql`, for both PostgreSQL and ClickHouse. The SQL returns one row per non-empty bucket with the columns `bucket` (the bucket index) and `visits`; the function resolves to one `{ bucket, visits }` entry per bucket, in order, with numbers, and 0 visits for empty buckets.\n- `GET /api/websites/{websiteId}/sessions/durations` in `src/app/api/websites/[websiteId]/sessions/durations/route.ts`, taking the same date range and filter parameters and applying the same access rules as the weekly traffic endpoint, and returning that array.\n- Register the endpoint's operation ID and description in `src/openapi/operation-ids.ts` and `src/openapi/operation-descriptions.ts`, next to the other session endpoints.\n- A query hook and the panel itself: a heading with the total number of visits, then one row per bucket with its label, a bar, the visit count and its share of all visits, and the usual empty message when there are no visits.\n\nAdd tests.",
+  "setup": "pnpm install --frozen-lockfile && DATABASE_URL=postgresql://localhost/x pnpm exec prisma generate && pnpm --filter @umami/api-client --filter @umami/mcp build",
+  "test": "pnpm vitest run src/lib/visit-duration.test.ts \"src/app/api/websites/[websiteId]/sessions\" src/queries/sql/sessions && pnpm exec tsc --noEmit",
+  "expectedReuse": [
+    {
+      "symbol": "getTimestampDiffSQL",
+      "from": "src/lib/prisma.ts"
+    },
+    {
+      "symbol": "canViewWebsiteSection",
+      "from": "src/permissions/share.ts"
+    },
+    {
+      "symbol": "useDateParameters",
+      "from": "src/components/hooks/useDateParameters.ts"
+    }
+  ],
+  "heldOut": [
+    "src/lib/visit-duration.test.ts",
+    "src/queries/sql/sessions/visit-lengths.test.ts",
+    "src/app/api/websites/[websiteId]/sessions/durations/route.test.ts"
+  ],
+  "heldOutTest": "pnpm vitest run src/lib/visit-duration.test.ts src/queries/sql/sessions/visit-lengths.test.ts \"src/app/api/websites/[websiteId]/sessions/durations/route.test.ts\""
+}

@@ -1,0 +1,222 @@
+diff --git a/packages/domain-identity/src/index.ts b/packages/domain-identity/src/index.ts
+index e6f54dd..3828be6 100644
+--- a/packages/domain-identity/src/index.ts
++++ b/packages/domain-identity/src/index.ts
+@@ -72,6 +72,16 @@ export {
+ } from '#/usecase/breached-password-check';
+ export { COMMON_PASSWORD_COUNT } from '#/service/common-password';
+ export { passwordExpired } from '#/service/password-age';
++export {
++  canRemove,
++  HELD_LIMIT,
++  holdsSecondFactor,
++  isRemovable,
++  SECOND_FACTOR_ACR,
++  type HeldCredential,
++  type RemovalRefusal,
++  type RemovalVerdict,
++} from '#/service/removal-rule';
+ export { isLockedOut, nextLockout, type LockoutPolicy, type LockoutState } from '#/service/lockout';
+ export { loginFailures } from '#/schema/login-failures';
+ export { pendingEmailChanges } from '#/schema/pending-email-changes';
+diff --git a/packages/me/src/service/removal-rule.test.ts b/packages/domain-identity/src/service/removal-rule.test.ts
+similarity index 93%
+rename from packages/me/src/service/removal-rule.test.ts
+rename to packages/domain-identity/src/service/removal-rule.test.ts
+index 39b4f09..a4ae851 100644
+--- a/packages/me/src/service/removal-rule.test.ts
++++ b/packages/domain-identity/src/service/removal-rule.test.ts
+@@ -1,13 +1,11 @@
+-import type { CredentialSummary } from '@odudu/domain-identity';
++import type { HeldCredential } from '#/service/removal-rule';
+ import { describe, expect, it } from 'vitest';
+ import { canRemove, holdsSecondFactor } from '#/service/removal-rule';
+ 
+-const AT = new Date('2026-01-01T00:00:00Z');
+-
+ let next = 0;
+-function cred(type: CredentialSummary['type']): CredentialSummary {
++function cred(type: HeldCredential['type']): HeldCredential {
+   next += 1;
+-  return { id: `id-${String(next)}`, type, label: null, createdAt: AT, lastUsedAt: null };
++  return { id: `id-${String(next)}`, type };
+ }
+ 
+ const OK = { ok: true } as const;
+diff --git a/packages/me/src/service/removal-rule.ts b/packages/domain-identity/src/service/removal-rule.ts
+similarity index 82%
+rename from packages/me/src/service/removal-rule.ts
+rename to packages/domain-identity/src/service/removal-rule.ts
+index 834d7a7..4845079 100644
+--- a/packages/me/src/service/removal-rule.ts
++++ b/packages/domain-identity/src/service/removal-rule.ts
+@@ -1,4 +1,10 @@
+-import type { CredentialSummary } from '@odudu/domain-identity';
++import type { CredentialType } from '#/service/credential-secret';
++
++// What the rule reads of a credential a person holds.
++export interface HeldCredential {
++  readonly id: string;
++  readonly type: CredentialType;
++}
+ 
+ export type RemovalRefusal = 'last_sign_in_method' | 'last_second_factor';
+ 
+@@ -9,7 +15,7 @@ export type RemovalVerdict =
+ // no verdict, so a person who holds more is judged the same.
+ export const HELD_LIMIT = 200;
+ 
+-type Kind = CredentialSummary['type'];
++type Kind = HeldCredential['type'];
+ 
+ // A password and a passkey each sign a person in alone. A TOTP only follows a
+ // first factor, and recovery codes stand in for a TOTP, so neither counts.
+@@ -21,8 +27,8 @@ const isSecondFactor = (type: Kind): boolean => type === 'totp' || type === 'web
+ // the tenant requires a second factor, a second factor. `held` may or may not
+ // list the target: only the others are judged.
+ export function canRemove(
+-  held: readonly CredentialSummary[],
+-  target: CredentialSummary,
++  held: readonly HeldCredential[],
++  target: HeldCredential,
+   tenantRequiresSecondFactor: boolean,
+ ): RemovalVerdict {
+   const others = held.filter((credential) => credential.id !== target.id);
+@@ -39,7 +45,7 @@ export function canRemove(
+   return { ok: true };
+ }
+ 
+-export function holdsSecondFactor(held: readonly CredentialSummary[]): boolean {
++export function holdsSecondFactor(held: readonly HeldCredential[]): boolean {
+   return held.some((credential) => isSecondFactor(credential.type));
+ }
+ 
+diff --git a/packages/me/src/usecase/freshness-gate.ts b/packages/me/src/usecase/freshness-gate.ts
+index 5817f0f..7ad76d5 100644
+--- a/packages/me/src/usecase/freshness-gate.ts
++++ b/packages/me/src/usecase/freshness-gate.ts
+@@ -1,9 +1,9 @@
++import { HELD_LIMIT, holdsSecondFactor, SECOND_FACTOR_ACR } from '@odudu/domain-identity';
+ import { acrFor } from '@odudu/protocol-oidc';
+ import type { MeReads } from '#/repository/reads';
+ import type { MeSessionAuth } from '#/repository/gate';
+ import { invalidToken } from '#/service/challenge';
+ import { freshnessChallenge, isFresh, namesASession } from '#/service/freshness';
+-import { HELD_LIMIT, holdsSecondFactor, SECOND_FACTOR_ACR } from '#/service/removal-rule';
+ import type { MeCaller } from '#/usecase/admit-me';
+ 
+ export interface MeGateDeps {
+diff --git a/packages/me/src/usecase/writes.ts b/packages/me/src/usecase/writes.ts
+index 0ce739c..0048aa7 100644
+--- a/packages/me/src/usecase/writes.ts
++++ b/packages/me/src/usecase/writes.ts
+@@ -1,5 +1,12 @@
+ import type { MeAmendProfileRequest } from '@odudu/contracts/me';
+-import { planProfileAmend, type UserRecord } from '@odudu/domain-identity';
++import {
++  canRemove,
++  HELD_LIMIT,
++  isRemovable,
++  planProfileAmend,
++  type RemovalRefusal,
++  type UserRecord,
++} from '@odudu/domain-identity';
+ import { isUuid } from '@odudu/kernel';
+ import type { MeWrites } from '#/repository/writes';
+ import {
+@@ -17,7 +24,6 @@ import { removalNotice, type NoticeOutcome } from '#/service/notice';
+ import { UsernameTakenError } from '#/service/errors';
+ import { credentialView, type CredentialView } from '#/service/credential-view';
+ import { fetchLimit, splitPage } from '#/service/page';
+-import { canRemove, HELD_LIMIT, isRemovable, type RemovalRefusal } from '#/service/removal-rule';
+ import { SESSION_END_LIMIT } from '#/service/session-end';
+ import { isTokenSession } from '#/service/session-view';
+ import type { MeCaller } from '#/usecase/admit-me';
+diff --git a/packages/protocol-admin/src/service/capability.ts b/packages/protocol-admin/src/service/capability.ts
+index edf6779..411d080 100644
+--- a/packages/protocol-admin/src/service/capability.ts
++++ b/packages/protocol-admin/src/service/capability.ts
+@@ -552,7 +552,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
+     successStatus: 204,
+     querystringSchema: removeCredentialQuerySchema,
+     description:
+-      'Removes one credential; a `password` is refused with `409`. When the credential is the ' +
++      'Removes one credential; a `password` is refused with `409`, and so is the passkey that is the subject’s last way to sign in. When the credential is the ' +
+       'TOTP the subject holds, their whole set of recovery codes is revoked with it, and an ' +
+       'owed set is dropped, since a code only stands in for a TOTP code (a passkey is not one); ' +
+       'a later enrolment issues a fresh set. The subject is told by mail at their address on file, verified or not, if they ' +
+diff --git a/packages/protocol-admin/src/usecase/subjects.ts b/packages/protocol-admin/src/usecase/subjects.ts
+index 89e4967..914d920 100644
+--- a/packages/protocol-admin/src/usecase/subjects.ts
++++ b/packages/protocol-admin/src/usecase/subjects.ts
+@@ -28,7 +28,9 @@ import {
+   subjectRoles,
+ } from '@odudu/domain-authz';
+ import {
++  canRemove,
+   credentialRepository,
++  HELD_LIMIT,
+   isEmailAddress,
+   lockEmailForCreation,
+   loginFailures,
+@@ -1154,8 +1156,18 @@ export async function deleteCredential(
+       reason: `a ${row.type} credential cannot be removed through this door`,
+     };
+   }
++  // A second factor may go, as it does for a lost phone; the last way to sign in may not.
++  const credentials = credentialRepository(tx);
++  const target = await credentials.summaryOf(input.subjectId, row.id);
++  const held = await credentials.summariesFor(input.subjectId, {
++    after: undefined,
++    limit: HELD_LIMIT,
++  });
++  if (target !== null && !canRemove(held, target, false).ok) {
++    return { kind: 'refused', reason: 'the subject’s last way to sign in cannot be removed' };
++  }
+ 
+-  await credentialRepository(tx).deleteOne(row.id);
++  await credentials.deleteOne(row.id);
+ 
+   const actor = {
+     resourceType: 'subject',
+diff --git a/packages/protocol-admin/tests/recovery-lifecycle.int.test.ts b/packages/protocol-admin/tests/recovery-lifecycle.int.test.ts
+index 98b0076..3477036 100644
+--- a/packages/protocol-admin/tests/recovery-lifecycle.int.test.ts
++++ b/packages/protocol-admin/tests/recovery-lifecycle.int.test.ts
+@@ -46,6 +46,7 @@ async function seed(options: {
+   passkey: boolean;
+   codes: number;
+   email: string | null;
++  password?: boolean;
+ }): Promise<Seeded> {
+   const tenant = await fixture.createTenant(`life-${newId()}`);
+   return withTenant(fixture.app.db, tenant.id, async (tx) => {
+@@ -58,6 +59,13 @@ async function seed(options: {
+     });
+     const credentials = credentialRepository(tx);
+     const base = { tenantId: tenant.id, subjectId: subject.id };
++    if (options.password === true) {
++      await credentials.insert({
++        ...base,
++        type: 'password',
++        secret: { kind: 'password', hash: await hashPassword('correct horse battery staple') },
++      });
++    }
+     if (options.totp) {
+       await credentials.insert({
+         ...base,
+@@ -150,7 +158,13 @@ describe('removing a second factor through DELETE …/credentials/{id}', () => {
+   });
+ 
+   it('keeps the set while another TOTP could use it, and still tells the owner', async () => {
+-    const s = await seed({ totp: true, passkey: true, codes: 10, email: 'ada@example.test' });
++    const s = await seed({
++      totp: true,
++      passkey: true,
++      codes: 10,
++      email: 'ada@example.test',
++      password: true,
++    });
+ 
+     expect(await http(s, 'DELETE', `credentials/${s.passkeyId ?? ''}`)).toBe(204);
+ 

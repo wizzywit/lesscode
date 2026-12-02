@@ -9,7 +9,7 @@
 - A pnpm monorepo with two packages:
   - `packages/core` holds the size counter. The bench uses it now and the gate reuses it in build step 4, so it is written once.
   - `packages/bench` loads task files, prepares an isolated checkout per run, runs a configurable agent command, captures the diff against the base commit, computes metrics, and writes one JSON result per run plus a Markdown report.
-- Variants are named setups. Step 1 has only `baseline`, but the shape is ready for a `parsimony` variant.
+- Variants are named setups. Step 1 has only `baseline`, but the shape is ready for a `lesscode` variant.
 
 **Tech Stack:**
 
@@ -45,7 +45,7 @@
 
 **Files:**
 - Create: `package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `vitest.config.ts`, `LICENSE`, `.gitignore` (ignores `node_modules`, `bench-results/`)
-- Create: `packages/core/package.json` (name `@parsimony/core`), `packages/core/tsconfig.json`
+- Create: `packages/core/package.json` (name `@lesscode/core`), `packages/core/tsconfig.json`
 - Create: `packages/core/src/size/config.ts`, `packages/core/src/size/count.ts`, `packages/core/src/index.ts`
 - Test: `packages/core/src/size/count.test.ts`
 
@@ -138,7 +138,7 @@ git add -A && git commit -m "feat(core): size counter for diff numstat"
 ### Task 2: Task schema and loader
 
 **Files:**
-- Create: `packages/bench/package.json` (name `@parsimony/bench`, depends on `@parsimony/core: workspace:*`), `packages/bench/tsconfig.json`
+- Create: `packages/bench/package.json` (name `@lesscode/bench`, depends on `@lesscode/core: workspace:*`), `packages/bench/tsconfig.json`
 - Create: `packages/bench/src/task.ts`
 - Test: `packages/bench/src/task.test.ts`, fixtures in `packages/bench/test-fixtures/tasks/`
 
@@ -405,6 +405,75 @@ renderReport(results: RunResult[]): string   // Markdown
 - [ ] **Step 5: Commit**
 
   Message: `feat(bench): run orchestration, CLI and report`.
+
+### Task 6b: Dependency metrics
+
+Added after the design gained capability 4 (dependencies). Spec: `docs/design.md`, "Dependencies: least code to own" and "Evaluation".
+
+**Files:**
+- Create: `packages/bench/src/deps.ts`
+- Test: `packages/bench/src/deps.test.ts`
+- Modify: `packages/bench/src/metrics.ts` (RunMetrics fields), `packages/bench/src/run.ts` (populate), `packages/bench/src/report.ts` (columns and totals), `packages/bench/package.json` (add `module-replacements`, exact pin at its current version)
+
+**Interfaces:**
+- Consumes: the workspace after `captureDiff` (everything staged), the base commit.
+- Produces:
+
+```ts
+interface AddedDependency { name: string; dev: boolean; manifest: string } // manifest = repo-relative package.json path
+addedDependencies(dir: string, baseCommit: string): Promise<AddedDependency[]>
+platformCovered(names: string[]): string[]   // names e18e lists with a native or micro-utility replacement
+missingFromRegistry(names: string[], fetchFn?: typeof fetch): Promise<string[] | null>
+  // GET https://registry.npmjs.org/<encoded name>; 404 = missing; any network error or non-404 failure = null for the whole call
+```
+
+- `RunMetrics` also gains `dependenciesMissingFromRegistry: number | null`. Existence is recorded at run time, because a hallucinated name can be registered by an attacker later, and that evidence cannot be recovered afterwards.
+- Names under scopes trusted by the workspace `.npmrc` are skipped.
+- Tests inject `fetchFn`, so no test touches the network.
+
+- `RunMetrics` gains:
+  - `dependenciesAdded: number`
+  - `dependenciesCoveredByPlatform: number`
+  - `dependenciesFailingVetting: number | null` (always null until build step 4b; see the ruling below)
+
+**Rules:**
+- `addedDependencies` compares `dependencies` and `devDependencies` keys of every changed `package.json` (not under `node_modules`) between `git show <base>:<path>` and the working file.
+- A new manifest counts all of its entries. A manifest that existed at base but is unreadable or invalid JSON now counts nothing and does not throw.
+- Version bumps of existing names are not additions.
+
+Ruling: the "would fail vetting" count (`--vet`) is not computed in this task, because vetting is build step 4b and belongs in `@lesscode/core`. Writing a second vetter here would duplicate it. The baseline keeps every patch, so the count can be computed from saved patches once 4b lands.
+
+- [ ] **Step 1: Write the failing tests**
+  - `finds a dependency added to an existing manifest`: base has `{"dependencies":{"a":"1"}}`, the workspace adds `"b":"2"`. Expected: `[{name:'b', dev:false, manifest:'package.json'}]`.
+  - `flags devDependencies`
+  - `ignores version bumps`
+  - `counts all entries of a new nested manifest`: `packages/x/package.json` created with two dependencies.
+  - `ignores manifests under node_modules`
+  - `does not throw on invalid JSON`
+  - `platformCovered lists packages e18e replaces natively`: include one name the installed dataset lists as native (pick it from the dataset at implementation time and name it in the test) and `react`. Expected: only the former.
+  - `missingFromRegistry reports 404 names`: a fake fetch returns 404 for `made-up-pkg-xyz` and 200 for `react`. Expected: `['made-up-pkg-xyz']`.
+  - `missingFromRegistry returns null on network failure`: the fake fetch throws.
+  - `missingFromRegistry encodes scoped names`: `@scope/pkg` is requested as `@scope%2fpkg`.
+
+- [ ] **Step 2: Run to verify failure**
+
+  Run: `pnpm vitest run packages/bench/src/deps.test.ts`
+  Expected: FAIL.
+
+- [ ] **Step 3: Implement**
+
+  - Implement `deps.ts`.
+  - Populate the new metrics in `run.ts` after `captureDiff`, alongside size. A failure here falls back to 0 and records the error, like the other metrics.
+  - Add `deps +` and `platform-covered` columns to the report, and per-variant sums to the totals.
+
+- [ ] **Step 4: Run to verify pass**
+
+  Run: `pnpm test && pnpm typecheck`
+  Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+  Message: `feat(bench): dependency metrics`.
 
 ### Task 7: Seed tasks on Odudu and a smoke baseline
 

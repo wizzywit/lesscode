@@ -1,0 +1,57 @@
+diff --git a/packages/common/src/utils.ts b/packages/common/src/utils.ts
+index fa21037..597a9bc 100644
+--- a/packages/common/src/utils.ts
++++ b/packages/common/src/utils.ts
+@@ -32,12 +32,13 @@ export const setDateTimeForTests = (dateTime: string) => {
+   mockDateTime = dateTime;
+ };
+ 
+-export const getDateTime = () => {
+-  if (mockDateTime) {
++/** `YYYY-MM-DD-HHmm` in local time, for `date` or now */
++export const getDateTime = (date?: Date) => {
++  if (mockDateTime && !date) {
+     return mockDateTime;
+   }
+ 
+-  const date = new Date();
++  date = date ?? new Date();
+   const year = date.getFullYear();
+   const month = `${date.getMonth() + 1}`.padStart(2, "0");
+   const day = `${date.getDate()}`.padStart(2, "0");
+diff --git a/packages/excalidraw/data/json.ts b/packages/excalidraw/data/json.ts
+index a49d58c..88d2e07 100644
+--- a/packages/excalidraw/data/json.ts
++++ b/packages/excalidraw/data/json.ts
+@@ -1,5 +1,6 @@
+ import {
+   EXPORT_DATA_TYPES,
++  getDateTime,
+   getExportSource,
+   MIME_TYPES,
+   VERSIONS,
+@@ -144,6 +145,15 @@ export const serializeLibraryAsJSON = (libraryItems: LibraryItems) => {
+   return JSON.stringify(data, null, 2);
+ };
+ 
++/** `library-<stamp of the newest item>`, or `library` when empty */
++export const getLibraryFileName = (libraryItems: LibraryItems) => {
++  if (!libraryItems.length) {
++    return "library";
++  }
++  const newest = Math.max(...libraryItems.map((item) => item.created));
++  return `library-${getDateTime(new Date(newest))}`;
++};
++
+ export const saveLibraryAsJSON = async (libraryItems: LibraryItems) => {
+   const serialized = serializeLibraryAsJSON(libraryItems);
+   await fileSave(
+@@ -151,7 +161,7 @@ export const saveLibraryAsJSON = async (libraryItems: LibraryItems) => {
+       type: MIME_TYPES.excalidrawlib,
+     }),
+     {
+-      name: "library",
++      name: getLibraryFileName(libraryItems),
+       extension: "excalidrawlib",
+       description: "Excalidraw library file",
+     },

@@ -1,0 +1,18 @@
+{
+  "name": "lesscode",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@12.3.4",
+  "engines": { "node": ">=24.0.0" },
+  "scripts": {
+    "test": "vitest run",
+    "bench": "node packages/bench/src/cli.ts",
+    "typecheck": "tsc -p packages/core --noEmit && tsc -p packages/bench --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "6.0.3",
+    "vitest": "5.1.1"
+  }
+}

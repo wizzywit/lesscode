@@ -1,0 +1,337 @@
+diff --git a/apps/server/src/endpoint-docs.ts b/apps/server/src/endpoint-docs.ts
+index cb02784..190036a 100644
+--- a/apps/server/src/endpoint-docs.ts
++++ b/apps/server/src/endpoint-docs.ts
+@@ -120,7 +120,7 @@ export const ENDPOINT_DOCS: Readonly<Record<string, EndpointDoc>> = {
+   'GET /tenants/:tenant/me/credentials': {
+     auth: 'Access token',
+     purpose:
+-      'The person’s own ways to sign in (password, authenticator app, passkey) with a label, when each was created and last used, `recovery_codes_left` and `recovery_codes_low` (true when a recovery set has run below the tenant’s `recovery_code_warn_below`); no secret, seed, key or hash. A page of `limit` rows after `cursor`, returned as `items` and `next_cursor`, with the same bearer token and refusals as the profile.',
++      'The person’s own ways to sign in (password, authenticator app, passkey) with a label, when each was created and last used, `expired` (true for a password past the tenant’s `password_max_age_days`), `recovery_codes_left` and `recovery_codes_low` (true when a recovery set has run below the tenant’s `recovery_code_warn_below`); no secret, seed, key or hash. A page of `limit` rows after `cursor`, returned as `items` and `next_cursor`, with the same bearer token and refusals as the profile.',
+   },
+   'GET /tenants/:tenant/me/sessions': {
+     auth: 'Access token',
+diff --git a/apps/server/src/me-deps.ts b/apps/server/src/me-deps.ts
+index dd790fa..662ff6a 100644
+--- a/apps/server/src/me-deps.ts
++++ b/apps/server/src/me-deps.ts
+@@ -97,11 +97,13 @@ export function meReadsFor(database: DatabaseHandle): MeReads {
+       withTenant(database.db, tenantId, async (tx) => {
+         const credentials = credentialRepository(tx);
+         const standing = await credentials.recoveryStanding(subjectId);
++        const settings = await credentialSettings(tx, tenantId);
+         return {
+           rows: await credentials.summariesFor(subjectId, page),
+           recoveryCodesLeft: standing.unspent,
+           recoveryCodesHeld: standing.held,
+-          recoveryCodeWarnBelow: await recoveryWarnBelow(tx, tenantId),
++          recoveryCodeWarnBelow: settings.below,
++          passwordMaxAgeDays: settings.maxAgeDays,
+         };
+       }),
+     sessions: (tenantId, subjectId, lifespans, now, page) =>
+@@ -117,14 +119,17 @@ export function meReadsFor(database: DatabaseHandle): MeReads {
+   };
+ }
+ 
+-async function recoveryWarnBelow(tx: TenantScopedDatabase, tenantId: string): Promise<number> {
++async function credentialSettings(
++  tx: TenantScopedDatabase,
++  tenantId: string,
++): Promise<{ below: number; maxAgeDays: number }> {
+   const rows = await tx
+-    .select({ below: tenants.recoveryCodeWarnBelow })
++    .select({ below: tenants.recoveryCodeWarnBelow, maxAgeDays: tenants.passwordMaxAgeDays })
+     .from(tenants)
+     .where(eq(tenants.id, tenantId));
+   const row = rows[0];
+   if (row === undefined) throw new Error(`tenant ${tenantId} is not visible here`);
+-  return row.below;
++  return row;
+ }
+ 
+ // The tenant's own name and display name, for the mail that names it.
+diff --git a/apps/server/tests/me-reads.int.test.ts b/apps/server/tests/me-reads.int.test.ts
+index 2aea14f..13365f0 100644
+--- a/apps/server/tests/me-reads.int.test.ts
++++ b/apps/server/tests/me-reads.int.test.ts
+@@ -450,6 +450,7 @@ describe('the reads, asked in another tenant, find nothing', () => {
+       recoveryCodesLeft: 0,
+       recoveryCodesHeld: 0,
+       recoveryCodeWarnBelow: 3,
++      passwordMaxAgeDays: 0,
+     });
+     expect(
+       await reads.sessions(stranger.tenantId, w.subjectId, lifespans, new Date(), page),
+diff --git a/packages/contracts/src/me/credentials.ts b/packages/contracts/src/me/credentials.ts
+index e4c211a..7b23353 100644
+--- a/packages/contracts/src/me/credentials.ts
++++ b/packages/contracts/src/me/credentials.ts
+@@ -22,6 +22,11 @@ export const meCredentialSchema = z.object({
+     .string()
+     .nullable()
+     .describe('When it last signed the person in, as an ISO 8601 UTC instant. Null if never.'),
++  expired: z
++    .boolean()
++    .describe(
++      'Whether this is a password older than the tenant’s maximum password age, so the next sign-in will ask for a new one. Always false for any other credential, and where the tenant sets no maximum age.',
++    ),
+ });
+ export type MeCredential = z.infer<typeof meCredentialSchema>;
+ 
+diff --git a/packages/contracts/src/me/me.test.ts b/packages/contracts/src/me/me.test.ts
+index 416f418..cee5277 100644
+--- a/packages/contracts/src/me/me.test.ts
++++ b/packages/contracts/src/me/me.test.ts
+@@ -51,6 +51,7 @@ describe('the list responses', () => {
+           label: null,
+           created_at: '2026-01-01T00:00:00.000Z',
+           last_used_at: null,
++          expired: false,
+           secret_data: 'leak',
+         },
+       ],
+diff --git a/packages/me/src/repository/reads.ts b/packages/me/src/repository/reads.ts
+index 119173c..5b7a767 100644
+--- a/packages/me/src/repository/reads.ts
++++ b/packages/me/src/repository/reads.ts
+@@ -25,6 +25,8 @@ export interface MeReads {
+     readonly recoveryCodesHeld: number;
+     // The tenant's `recovery_code_warn_below`.
+     readonly recoveryCodeWarnBelow: number;
++    // The tenant's `password_max_age_days`; 0 is no maximum.
++    readonly passwordMaxAgeDays: number;
+   }>;
+   sessions(
+     tenantId: string,
+diff --git a/packages/me/src/service/credential-view.test.ts b/packages/me/src/service/credential-view.test.ts
+index 46c02fa..570a88b 100644
+--- a/packages/me/src/service/credential-view.test.ts
++++ b/packages/me/src/service/credential-view.test.ts
+@@ -10,27 +10,30 @@ const row = (type: CredentialType) => ({
+   createdAt: AT,
+   lastUsedAt: null,
+ });
++const NO_MAXIMUM = { maxAgeDays: 0, now: AT };
+ 
+ describe('credentialView', () => {
+   it.each(['password', 'totp', 'webauthn'] as const)('shows a %s', (type) => {
+-    expect(credentialView(row(type))).toEqual({
++    expect(credentialView(row(type), NO_MAXIMUM)).toEqual({
+       id: 'c1',
+       type,
+       label: null,
+       createdAt: AT,
+       lastUsedAt: null,
++      expired: false,
+     });
+   });
+ 
+   it.each(['recovery-code', 'password-history'] as const)('does not show a %s', (type) => {
+-    expect(credentialView(row(type))).toBeNull();
++    expect(credentialView(row(type), NO_MAXIMUM)).toBeNull();
+   });
+ 
+   it('leaves out whatever else the row carries', () => {
+     const wide = { ...row('totp'), secretData: { secret: 'x' } };
+-    const view = credentialView(wide);
++    const view = credentialView(wide, NO_MAXIMUM);
+     expect(Object.keys(view ?? {}).sort()).toEqual([
+       'createdAt',
++      'expired',
+       'id',
+       'label',
+       'lastUsedAt',
+@@ -39,9 +42,29 @@ describe('credentialView', () => {
+   });
+ });
+ 
++describe('expired', () => {
++  const at = (days: number) => ({
++    maxAgeDays: 90,
++    now: new Date(AT.getTime() + days * 86_400_000),
++  });
++
++  it('marks a password past the tenant’s maximum age', () => {
++    expect(credentialView(row('password'), at(91))?.expired).toBe(true);
++    expect(credentialView(row('password'), at(30))?.expired).toBe(false);
++  });
++
++  it('never marks another kind, nor a password where no maximum is set', () => {
++    expect(credentialView(row('totp'), at(400))?.expired).toBe(false);
++    expect(credentialView(row('webauthn'), at(400))?.expired).toBe(false);
++    expect(credentialView(row('password'), { maxAgeDays: 0, now: at(400).now })?.expired).toBe(
++      false,
++    );
++  });
++});
++
+ describe('credentialViews', () => {
+   it('keeps the kinds a person is shown, in order', () => {
+-    const views = credentialViews([row('recovery-code'), row('password'), row('totp')]);
++    const views = credentialViews([row('recovery-code'), row('password'), row('totp')], NO_MAXIMUM);
+     expect(views.map((v) => v.type)).toEqual(['password', 'totp']);
+   });
+ });
+diff --git a/packages/me/src/service/credential-view.ts b/packages/me/src/service/credential-view.ts
+index 98dc1a4..57f53ed 100644
+--- a/packages/me/src/service/credential-view.ts
++++ b/packages/me/src/service/credential-view.ts
+@@ -1,4 +1,4 @@
+-import type { CredentialSummary } from '@odudu/domain-identity';
++import { passwordExpired, type CredentialSummary } from '@odudu/domain-identity';
+ 
+ export type ShownCredentialType = 'password' | 'totp' | 'webauthn';
+ 
+@@ -8,6 +8,13 @@ export interface CredentialView {
+   readonly label: string | null;
+   readonly createdAt: Date;
+   readonly lastUsedAt: Date | null;
++  readonly expired: boolean;
++}
++
++// The tenant's `password_max_age_days` and the instant a password's age is read at.
++export interface PasswordAge {
++  readonly maxAgeDays: number;
++  readonly now: Date;
+ }
+ 
+ function shown(type: CredentialSummary['type']): ShownCredentialType | null {
+@@ -17,7 +24,11 @@ function shown(type: CredentialSummary['type']): ShownCredentialType | null {
+ // Copies the named fields and nothing else, so a column added to the row
+ // later reaches no response by being there. Null for a kind a person is not
+ // shown: recovery codes are counted, retired passwords answer nothing.
+-export function credentialView(row: CredentialSummary): CredentialView | null {
++// Without `age`, as for a renamed authenticator, nothing is read as expired.
++export function credentialView(
++  row: CredentialSummary,
++  age: PasswordAge | null = null,
++): CredentialView | null {
+   const type = shown(row.type);
+   if (type === null) return null;
+   return {
+@@ -26,9 +37,13 @@ export function credentialView(row: CredentialSummary): CredentialView | null {
+     label: row.label,
+     createdAt: row.createdAt,
+     lastUsedAt: row.lastUsedAt,
++    expired: type === 'password' && age !== null && passwordExpired(row, age.maxAgeDays, age.now),
+   };
+ }
+ 
+-export function credentialViews(rows: readonly CredentialSummary[]): CredentialView[] {
+-  return rows.flatMap((row) => credentialView(row) ?? []);
++export function credentialViews(
++  rows: readonly CredentialSummary[],
++  age: PasswordAge,
++): CredentialView[] {
++  return rows.flatMap((row) => credentialView(row, age) ?? []);
+ }
+diff --git a/packages/me/src/service/wire.ts b/packages/me/src/service/wire.ts
+index 0dd2829..7afde7f 100644
+--- a/packages/me/src/service/wire.ts
++++ b/packages/me/src/service/wire.ts
+@@ -58,6 +58,7 @@ export function credentialDto(view: CredentialView): MeCredential {
+     label: view.label,
+     created_at: view.createdAt.toISOString(),
+     last_used_at: view.lastUsedAt?.toISOString() ?? null,
++    expired: view.expired,
+   };
+ }
+ 
+diff --git a/packages/me/src/usecase/reads.test.ts b/packages/me/src/usecase/reads.test.ts
+index 689fac3..b33d705 100644
+--- a/packages/me/src/usecase/reads.test.ts
++++ b/packages/me/src/usecase/reads.test.ts
+@@ -58,6 +58,7 @@ function reads(seen: Seen, over: Partial<MeReads> = {}): MeReads {
+         recoveryCodesLeft: 0,
+         recoveryCodesHeld: 0,
+         recoveryCodeWarnBelow: 3,
++        passwordMaxAgeDays: 0,
+       });
+     },
+     sessions: (t, s, _lifespans, _now, page) => {
+@@ -164,6 +165,7 @@ describe('listCredentials', () => {
+             recoveryCodesLeft: 4,
+             recoveryCodesHeld: 10,
+             recoveryCodeWarnBelow: 3,
++            passwordMaxAgeDays: 0,
+           }),
+       },
+     );
+@@ -187,6 +189,7 @@ describe('listCredentials', () => {
+             recoveryCodesLeft: c.left,
+             recoveryCodesHeld: c.held,
+             recoveryCodeWarnBelow: c.below,
++            passwordMaxAgeDays: 0,
+           }),
+       },
+     );
+@@ -204,6 +207,7 @@ describe('listCredentials', () => {
+             recoveryCodesLeft: 0,
+             recoveryCodesHeld: 0,
+             recoveryCodeWarnBelow: 3,
++            passwordMaxAgeDays: 0,
+           }),
+       },
+     );
+diff --git a/packages/me/src/usecase/reads.ts b/packages/me/src/usecase/reads.ts
+index 48719d2..e945c3a 100644
+--- a/packages/me/src/usecase/reads.ts
++++ b/packages/me/src/usecase/reads.ts
+@@ -57,7 +57,7 @@ export async function listCredentials(
+   const { items, hasMore } = splitPage(read.rows, limit);
+   return {
+     kind: 'ok',
+-    items: credentialViews(items),
++    items: credentialViews(items, { maxAgeDays: read.passwordMaxAgeDays, now: deps.now() }),
+     next: nextCursor('credentials', hasMore, items.at(-1)?.id),
+     recoveryCodesLeft: read.recoveryCodesLeft,
+     recoveryCodesLow: recoveryCodesLow({
+diff --git a/packages/me/src/usecase/writes.test.ts b/packages/me/src/usecase/writes.test.ts
+index 1daeeab..78811fc 100644
+--- a/packages/me/src/usecase/writes.test.ts
++++ b/packages/me/src/usecase/writes.test.ts
+@@ -363,6 +363,7 @@ describe('renameCredential', () => {
+         label: 'Work phone',
+         createdAt: NOW,
+         lastUsedAt: null,
++        expired: false,
+       },
+     });
+     expect(log.calls).toEqual([`renameCredential subject-1 ${CRED} Work phone`]);
+diff --git a/packages/me/src/view/routes.test.ts b/packages/me/src/view/routes.test.ts
+index 5db3f1f..bbf7f44 100644
+--- a/packages/me/src/view/routes.test.ts
++++ b/packages/me/src/view/routes.test.ts
+@@ -121,6 +121,7 @@ function build(
+         recoveryCodesLeft: 7,
+         recoveryCodesHeld: 10,
+         recoveryCodeWarnBelow: 8,
++        passwordMaxAgeDays: 0,
+       });
+     },
+     sessions: (t, s, _l, _n, page) => {
+@@ -382,6 +383,7 @@ describe('the lists', () => {
+           label: 'Phone',
+           created_at: AT.toISOString(),
+           last_used_at: null,
++          expired: false,
+         },
+       ],
+       next_cursor: null,
+@@ -741,6 +743,7 @@ describe('PATCH /me/credentials/:id', () => {
+       label: 'Work phone',
+       created_at: AT.toISOString(),
+       last_used_at: null,
++      expired: false,
+     });
+   });
+ 
+@@ -1021,6 +1024,7 @@ describe('DELETE /me/credentials/:id', () => {
+           recoveryCodesLeft: 0,
+           recoveryCodesHeld: 0,
+           recoveryCodeWarnBelow: 3,
++          passwordMaxAgeDays: 0,
+         }),
+     };
+     const res = await remove(build({ signedInAt: STALE, reads }));

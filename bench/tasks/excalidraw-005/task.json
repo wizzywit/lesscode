@@ -1,0 +1,18 @@
+{
+  "id": "excalidraw-005",
+  "repo": "https://github.com/excalidraw/excalidraw.git",
+  "commit": "ea74995af2260a06eae269a4fc814d7b574dbd71",
+  "prompt": "In the Stats panel, the \"Shapes\" rows (one for the whole scene, one for a multi-element selection) print the raw count, which gets wide and hard to scan on big boards. Show the count compactly instead: counts below 1,000 as they are (\"950\"), thousands as \"1k\", \"1.2k\" or \"15.5k\", and millions as \"2M\" or \"3.4M\", with at most one decimal and no trailing \".0\". Put the formatting in an exported `formatShapeCount(count)` in a new file `packages/excalidraw/components/Stats/format.ts`, use it for both rows, and add tests. No other number shown anywhere in the app may change.",
+  "setup": "yarn install --frozen-lockfile",
+  "test": "yarn vitest run packages/excalidraw/components/Stats packages/common && yarn test:typecheck",
+  "expectedReuse": [
+    {
+      "symbol": "nFormatter",
+      "from": "packages/common/src/utils.ts"
+    }
+  ],
+  "heldOut": [
+    "packages/excalidraw/components/Stats/countLabel.test.ts"
+  ],
+  "heldOutTest": "yarn vitest run packages/excalidraw/components/Stats/countLabel.test.ts"
+}

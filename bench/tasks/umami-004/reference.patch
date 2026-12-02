@@ -1,0 +1,82 @@
+diff --git a/src/app/(main)/links/[linkId]/LinkHeader.tsx b/src/app/(main)/links/[linkId]/LinkHeader.tsx
+index ee14596..bb9921a 100644
+--- a/src/app/(main)/links/[linkId]/LinkHeader.tsx
++++ b/src/app/(main)/links/[linkId]/LinkHeader.tsx
+@@ -3,7 +3,9 @@ import { IconLabel } from '@/components/common/IconLabel';
+ import { LinkButton } from '@/components/common/LinkButton';
+ import { PageHeader } from '@/components/common/PageHeader';
+ import { useLink, useMessages, useNavigation, useSlug } from '@/components/hooks';
+-import { Edit, ExternalLink, Link } from '@/components/icons';
++import { Edit, ExternalLink, Link, QrCode } from '@/components/icons';
++import { DialogButton } from '@/components/input/DialogButton';
++import { LinkQrCode } from './LinkQrCode';
+ 
+ export function LinkHeader({ showActions = true }: { showActions?: boolean }) {
+   const link = useLink();
+@@ -25,6 +27,9 @@ function LinkHeaderActions({ linkId, slug }: { linkId: string; slug: string }) {
+       <LinkButton href={renderUrl(`/links/${linkId}/edit`, false)}>
+         <IconLabel icon={<Edit />} label={t(labels.edit)} />
+       </LinkButton>
++      <DialogButton icon={<QrCode />} label="QR code" title="QR code" width="360px">
++        {() => <LinkQrCode url={getSlugUrl(slug)} slug={slug} />}
++      </DialogButton>
+       <LinkButton href={getSlugUrl(slug)} target="_blank" prefetch={false} asAnchor>
+         <IconLabel icon={<ExternalLink />} label={t(labels.view)} />
+       </LinkButton>
+diff --git a/src/app/(main)/links/[linkId]/LinkQrCode.tsx b/src/app/(main)/links/[linkId]/LinkQrCode.tsx
+new file mode 100644
+index 0000000..ec427d8
+--- /dev/null
++++ b/src/app/(main)/links/[linkId]/LinkQrCode.tsx
+@@ -0,0 +1,51 @@
++import { Button, Column, Icon, Loading, Text } from '@umami/react-zen';
++import qrcode from 'qrcode';
++import { useEffect, useState } from 'react';
++import { useMessages } from '@/components/hooks';
++import { Download } from '@/components/icons';
++
++export function getLinkQrCode(url: string): Promise<string> {
++  return qrcode.toDataURL(url, { width: 512, margin: 2 });
++}
++
++export function LinkQrCode({ url, slug }: { url: string; slug: string }) {
++  const { t, labels } = useMessages();
++  const [image, setImage] = useState<string>();
++
++  useEffect(() => {
++    let active = true;
++
++    getLinkQrCode(url).then(value => {
++      if (active) {
++        setImage(value);
++      }
++    });
++
++    return () => {
++      active = false;
++    };
++  }, [url]);
++
++  const handleDownload = () => {
++    const a = document.createElement('a');
++    a.href = image;
++    a.download = `${slug}.png`;
++    a.click();
++  };
++
++  if (!image) {
++    return <Loading placement="absolute" />;
++  }
++
++  return (
++    <Column alignItems="center" gap="4">
++      <img src={image} alt={url} width={256} height={256} />
++      <Button onPress={handleDownload}>
++        <Icon>
++          <Download />
++        </Icon>
++        <Text>{t(labels.download)}</Text>
++      </Button>
++    </Column>
++  );
++}

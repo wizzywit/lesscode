@@ -1,0 +1,19 @@
+{
+  "id": "odudu-002",
+  "repo": "https://github.com/wizzywit/odudu.git",
+  "commit": "ae570a8ef59c5d49b2d4e79c5097e68ca46791c0",
+  "prompt": "In the admin console's audit trail page, exporting events ends with a message like \"Saved acme-audit-2026-10-12.ndjson, 12,345 events.\" Admins attach these files to support tickets and want to know how big the file is first. Add the size of the saved file to that message, for example \"Saved acme-audit-2026-10-12.ndjson, 12,345 events, 1.2 MiB.\", \"Saved x.ndjson, 1 event, 300 bytes.\" or \"Saved x.ndjson, 2 events, 2 KiB.\" The size is the size of the file as saved, in bytes. The message comes from `savedText` in `apps/admin-console/src/pages/audit/services/auditExport.ts`; give it the byte count as a third argument, `savedText(fileName, events, bytes)`. Update the existing tests and add any new ones the change needs.",
+  "setup": "pnpm install --frozen-lockfile",
+  "test": "pnpm vitest run --project dom apps/admin-console/src/pages/audit && pnpm --filter @odudu/admin-console typecheck",
+  "expectedReuse": [
+    {
+      "symbol": "bytesText",
+      "from": "apps/admin-console/src/shared/lib/services/format.ts"
+    }
+  ],
+  "heldOut": [
+    "apps/admin-console/src/pages/audit/services/auditExport.test.ts",
+    "apps/admin-console/src/pages/audit/use-cases/useExportEvents.test.tsx"
+  ],
+  "heldOutTest": "pnpm vitest run --project dom apps/admin-console/src/pages/audit/services/auditExport.test.ts apps/admin-console/src/pages/audit/use-cases/useExportEvents.test.tsx"
+}

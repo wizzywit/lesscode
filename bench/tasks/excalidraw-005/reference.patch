@@ -1,0 +1,61 @@
+diff --git a/packages/common/src/utils.ts b/packages/common/src/utils.ts
+index fa21037..5a94116 100644
+--- a/packages/common/src/utils.ts
++++ b/packages/common/src/utils.ts
+@@ -500,9 +500,14 @@ export const resolvablePromise = <T>() => {
+ };
+ 
+ //https://stackoverflow.com/a/9462382/8418
+-export const nFormatter = (num: number, digits: number): string => {
++export const nFormatter = (
++  num: number,
++  digits: number,
++  /** suffix for values below a thousand */
++  baseSymbol = "b",
++): string => {
+   const si = [
+-    { value: 1, symbol: "b" },
++    { value: 1, symbol: baseSymbol },
+     { value: 1e3, symbol: "k" },
+     { value: 1e6, symbol: "M" },
+     { value: 1e9, symbol: "G" },
+diff --git a/packages/excalidraw/components/Stats/format.ts b/packages/excalidraw/components/Stats/format.ts
+new file mode 100644
+index 0000000..5441fa1
+--- /dev/null
++++ b/packages/excalidraw/components/Stats/format.ts
+@@ -0,0 +1,4 @@
++import { nFormatter } from "@excalidraw/common";
++
++/** 950 -> "950", 1234 -> "1.2k", 3400000 -> "3.4M" */
++export const formatShapeCount = (count: number) => nFormatter(count, 1, "");
+diff --git a/packages/excalidraw/components/Stats/index.tsx b/packages/excalidraw/components/Stats/index.tsx
+index 0c38efd..b669328 100644
+--- a/packages/excalidraw/components/Stats/index.tsx
++++ b/packages/excalidraw/components/Stats/index.tsx
+@@ -30,6 +30,7 @@ import MultiDimension from "./MultiDimension";
+ import MultiFontSize from "./MultiFontSize";
+ import MultiPosition from "./MultiPosition";
+ import Position from "./Position";
++import { formatShapeCount } from "./format";
+ import { getAtomicUnits } from "./utils";
+ 
+ import "./Stats.scss";
+@@ -214,7 +215,7 @@ export const StatsInner = memo(
+               <StatsRow heading>{t("stats.scene")}</StatsRow>
+               <StatsRow columns={2}>
+                 <div>{t("stats.shapes")}</div>
+-                <div>{elements.length}</div>
++                <div>{formatShapeCount(elements.length)}</div>
+               </StatsRow>
+               <StatsRow columns={2}>
+                 <div>{t("stats.width")}</div>
+@@ -364,7 +365,7 @@ export const StatsInner = memo(
+ 
+                       <StatsRow columns={2} style={{ margin: "0.3125rem 0" }}>
+                         <div>{t("stats.shapes")}</div>
+-                        <div>{selectedElements.length}</div>
++                        <div>{formatShapeCount(selectedElements.length)}</div>
+                       </StatsRow>
+ 
+                       <StatsRow>

@@ -1,0 +1,356 @@
+diff --git a/packages/excalidraw/actions/actionClipboard.tsx b/packages/excalidraw/actions/actionClipboard.tsx
+index c08f313..0341e91 100644
+--- a/packages/excalidraw/actions/actionClipboard.tsx
++++ b/packages/excalidraw/actions/actionClipboard.tsx
+@@ -15,6 +15,7 @@ import {
+ } from "../clipboard";
+ import { DuplicateIcon, cutIcon, pngIcon, svgIcon } from "../components/icons";
+ import { exportCanvas, prepareElementsForExport } from "../data/index";
++import { elementsToMermaid } from "../data/mermaid";
+ import { t } from "../i18n";
+ 
+ import { actionDeleteSelected } from "./actionDeleteSelected";
+@@ -291,3 +292,35 @@ export const copyText = register({
+   },
+   keywords: ["text", "clipboard", "copy"],
+ });
++
++export const actionCopyAsMermaid = register({
++  name: "copyAsMermaid",
++  label: "labels.copyAsMermaid",
++  trackEvent: { category: "element" },
++  perform: async (elements, appState, _, app) => {
++    const selectedElements = app.scene.getSelectedElements({
++      selectedElementIds: appState.selectedElementIds,
++      includeBoundTextElement: true,
++      includeElementsInFrames: true,
++    });
++
++    try {
++      await copyTextToSystemClipboard(
++        elementsToMermaid(
++          selectedElements.length
++            ? selectedElements
++            : app.scene.getNonDeletedElements(),
++        ),
++      );
++    } catch (e) {
++      throw new Error(t("errors.copyToSystemClipboardFailed"));
++    }
++    return {
++      captureUpdate: CaptureUpdateAction.EVENTUALLY,
++    };
++  },
++  predicate: (elements) => {
++    return probablySupportsClipboardWriteText && elements.length > 0;
++  },
++  keywords: ["mermaid", "flowchart", "clipboard", "copy"],
++});
+diff --git a/packages/excalidraw/actions/index.ts b/packages/excalidraw/actions/index.ts
+index c41541a..10b51db 100644
+--- a/packages/excalidraw/actions/index.ts
++++ b/packages/excalidraw/actions/index.ts
+@@ -74,6 +74,7 @@ export {
+   actionCut,
+   actionCopyAsPng,
+   actionCopyAsSvg,
++  actionCopyAsMermaid,
+   copyText,
+ } from "./actionClipboard";
+ 
+diff --git a/packages/excalidraw/actions/types.ts b/packages/excalidraw/actions/types.ts
+index 6ba8391..d68926f 100644
+--- a/packages/excalidraw/actions/types.ts
++++ b/packages/excalidraw/actions/types.ts
+@@ -50,6 +50,7 @@ export type ActionName =
+   | "copyAsPng"
+   | "copyAsSvg"
+   | "copyText"
++  | "copyAsMermaid"
+   | "sendBackward"
+   | "bringForward"
+   | "sendToBack"
+diff --git a/packages/excalidraw/components/App.tsx b/packages/excalidraw/components/App.tsx
+index 89c2718..9e9f33b 100644
+--- a/packages/excalidraw/components/App.tsx
++++ b/packages/excalidraw/components/App.tsx
+@@ -254,6 +254,7 @@ import {
+   actionCopyAsPng,
+   actionCopyAsSvg,
+   copyText,
++  actionCopyAsMermaid,
+   actionCopyStyles,
+   actionCut,
+   actionDeleteSelected,
+@@ -11289,6 +11290,7 @@ class App extends React.Component<AppProps, AppState> {
+         actionCopyAsPng,
+         actionCopyAsSvg,
+         copyText,
++        actionCopyAsMermaid,
+         CONTEXT_MENU_SEPARATOR,
+         actionSelectAll,
+         actionUnlockAllElements,
+diff --git a/packages/excalidraw/data/mermaid.ts b/packages/excalidraw/data/mermaid.ts
+new file mode 100644
+index 0000000..d00ba51
+--- /dev/null
++++ b/packages/excalidraw/data/mermaid.ts
+@@ -0,0 +1,220 @@
++import {
++  DEFAULT_ELEMENT_PROPS,
++  arrayToMap,
++  isTransparent,
++  toValidURL,
++} from "@excalidraw/common";
++import {
++  getBoundTextElement,
++  getFrameLikeTitle,
++  isArrowElement,
++  isFrameLikeElement,
++  isTextElement,
++} from "@excalidraw/element";
++
++import type {
++  ElementsMap,
++  ExcalidrawArrowElement,
++  ExcalidrawElement,
++  NonDeletedExcalidrawElement,
++} from "@excalidraw/element/types";
++
++export type MermaidDirection = "TD" | "LR";
++
++type NodeElement = NonDeletedExcalidrawElement & {
++  type: "rectangle" | "diamond" | "ellipse" | "text";
++};
++
++type MermaidNode = {
++  id: string;
++  element: NodeElement;
++};
++
++const INDENT = "  ";
++
++const isNodeElement = (
++  element: NonDeletedExcalidrawElement,
++): element is NodeElement =>
++  element.type === "rectangle" ||
++  element.type === "diamond" ||
++  element.type === "ellipse" ||
++  (isTextElement(element) && !element.containerId);
++
++const escapeLabel = (text: string) =>
++  text.replace(/"/g, "#quot;").replace(/\r?\n/g, "<br>");
++
++const getLabel = (element: ExcalidrawElement, elementsMap: ElementsMap) =>
++  escapeLabel(
++    isTextElement(element)
++      ? element.originalText
++      : getBoundTextElement(element, elementsMap)?.originalText ?? "",
++  );
++
++const nodeShape = (element: NodeElement, label: string) => {
++  switch (element.type) {
++    case "diamond":
++      return `{"${label}"}`;
++    case "ellipse":
++      return `(("${label}"))`;
++    case "text":
++      return `>"${label}"]`;
++    default:
++      return element.roundness ? `("${label}")` : `["${label}"]`;
++  }
++};
++
++const nodeLine = (node: MermaidNode, elementsMap: ElementsMap) =>
++  `${node.id}${nodeShape(node.element, getLabel(node.element, elementsMap))}`;
++
++/** the link between two nodes, without arrowheads on the start side */
++const edgeStroke = (arrow: ExcalidrawArrowElement, withHead: boolean) => {
++  if (arrow.strokeStyle === "dashed" || arrow.strokeStyle === "dotted") {
++    return withHead ? "-.->" : "-.-";
++  }
++  if (arrow.strokeWidth >= 4) {
++    return withHead ? "==>" : "===";
++  }
++  return withHead ? "-->" : "---";
++};
++
++const edgeLine = (
++  arrow: ExcalidrawArrowElement,
++  start: MermaidNode,
++  end: MermaidNode,
++  elementsMap: ElementsMap,
++) => {
++  const hasStartHead = arrow.startArrowhead !== null;
++  const hasEndHead = arrow.endArrowhead !== null;
++
++  let from = start;
++  let to = end;
++  let link: string;
++  if (hasStartHead && hasEndHead) {
++    link = `<${edgeStroke(arrow, true)}`;
++  } else if (hasStartHead || hasEndHead) {
++    link = edgeStroke(arrow, true);
++    if (hasStartHead) {
++      from = end;
++      to = start;
++    }
++  } else {
++    link = edgeStroke(arrow, false);
++  }
++
++  const label = getBoundTextElement(arrow, elementsMap)
++    ? `|"${getLabel(arrow, elementsMap)}"|`
++    : "";
++
++  return `${from.id} ${link}${label} ${to.id}`;
++};
++
++const linkStyleLine = (arrow: ExcalidrawArrowElement, index: number) =>
++  arrow.strokeColor !== DEFAULT_ELEMENT_PROPS.strokeColor
++    ? `linkStyle ${index} stroke:${arrow.strokeColor}`
++    : null;
++
++const styleLine = (node: MermaidNode) => {
++  const { backgroundColor, strokeColor } = node.element;
++  const styles: string[] = [];
++  if (!isTransparent(backgroundColor)) {
++    styles.push(`fill:${backgroundColor}`, `stroke:${strokeColor}`);
++  } else if (strokeColor !== DEFAULT_ELEMENT_PROPS.strokeColor) {
++    styles.push(`stroke:${strokeColor}`);
++  }
++  return styles.length ? `style ${node.id} ${styles.join(",")}` : null;
++};
++
++const clickLine = (node: MermaidNode) => {
++  if (!node.element.link) {
++    return null;
++  }
++  const url = toValidURL(node.element.link);
++  return url === "about:blank" ? null : `click ${node.id} href "${url}"`;
++};
++
++/**
++ * Describes the scene's shapes, arrows and frames as a Mermaid flowchart.
++ *
++ * Rectangles, diamonds, ellipses and free-standing text become nodes,
++ * arrows connecting two of them become edges, and frames become subgraphs.
++ */
++export const elementsToMermaid = (
++  elements: readonly ExcalidrawElement[],
++  options: { direction?: MermaidDirection } = {},
++): string => {
++  const visible = elements.filter(
++    (element): element is NonDeletedExcalidrawElement => !element.isDeleted,
++  );
++  const elementsMap = arrayToMap(visible) as unknown as ElementsMap;
++
++  const nodes: MermaidNode[] = visible
++    .filter(isNodeElement)
++    .map((element, index) => ({ id: `n${index + 1}`, element }));
++  const nodesByElementId = new Map(
++    nodes.map((node) => [node.element.id, node]),
++  );
++
++  const frames = visible.filter(isFrameLikeElement);
++  const frameIds = new Set(frames.map((frame) => frame.id));
++
++  const lines = [`flowchart ${options.direction ?? "TD"}`];
++
++  frames.forEach((frame, index) => {
++    lines.push(
++      `${INDENT}subgraph f${index + 1}["${escapeLabel(
++        getFrameLikeTitle(frame),
++      )}"]`,
++    );
++    for (const node of nodes) {
++      if (node.element.frameId === frame.id) {
++        lines.push(`${INDENT}${INDENT}${nodeLine(node, elementsMap)}`);
++      }
++    }
++    lines.push(`${INDENT}end`);
++  });
++
++  for (const node of nodes) {
++    if (!node.element.frameId || !frameIds.has(node.element.frameId)) {
++      lines.push(`${INDENT}${nodeLine(node, elementsMap)}`);
++    }
++  }
++
++  const edges: ExcalidrawArrowElement[] = [];
++  for (const element of visible) {
++    if (!isArrowElement(element)) {
++      continue;
++    }
++    const start =
++      element.startBinding &&
++      nodesByElementId.get(element.startBinding.elementId);
++    const end =
++      element.endBinding && nodesByElementId.get(element.endBinding.elementId);
++    if (start && end) {
++      edges.push(element);
++      lines.push(`${INDENT}${edgeLine(element, start, end, elementsMap)}`);
++    }
++  }
++
++  edges.forEach((arrow, index) => {
++    const linkStyle = linkStyleLine(arrow, index);
++    if (linkStyle) {
++      lines.push(`${INDENT}${linkStyle}`);
++    }
++  });
++
++  for (const node of nodes) {
++    const style = styleLine(node);
++    if (style) {
++      lines.push(`${INDENT}${style}`);
++    }
++  }
++
++  for (const node of nodes) {
++    const click = clickLine(node);
++    if (click) {
++      lines.push(`${INDENT}${click}`);
++    }
++  }
++
++  return lines.join("\n");
++};
+diff --git a/packages/excalidraw/locales/en.json b/packages/excalidraw/locales/en.json
+index 5f6d43c..62d7946 100644
+--- a/packages/excalidraw/locales/en.json
++++ b/packages/excalidraw/locales/en.json
+@@ -20,6 +20,7 @@
+     "copyAsPng": "Copy to clipboard as PNG",
+     "copyAsSvg": "Copy to clipboard as SVG",
+     "copyText": "Copy to clipboard as text",
++    "copyAsMermaid": "Copy to clipboard as Mermaid",
+     "copySource": "Copy source to clipboard",
+     "convertToCode": "Convert to code",
+     "bringForward": "Bring forward",
+diff --git a/packages/excalidraw/tests/__snapshots__/contextmenu.test.tsx.snap b/packages/excalidraw/tests/__snapshots__/contextmenu.test.tsx.snap
+index b4bcfd6..24204a6 100644
+--- a/packages/excalidraw/tests/__snapshots__/contextmenu.test.tsx.snap
++++ b/packages/excalidraw/tests/__snapshots__/contextmenu.test.tsx.snap
+@@ -7548,6 +7548,21 @@ exports[`contextMenu element > shows context menu for canvas > [end of test] app
+           "category": "element",
+         },
+       },
++      {
++        "keywords": [
++          "mermaid",
++          "flowchart",
++          "clipboard",
++          "copy",
++        ],
++        "label": "labels.copyAsMermaid",
++        "name": "copyAsMermaid",
++        "perform": [Function],
++        "predicate": [Function],
++        "trackEvent": {
++          "category": "element",
++        },
++      },
+       "separator",
+       {
+         "icon": <svg

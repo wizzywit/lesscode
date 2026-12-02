@@ -1,0 +1,28 @@
+diff --git a/packages/element/src/frame.ts b/packages/element/src/frame.ts
+index d68fd8f..615c54d 100644
+--- a/packages/element/src/frame.ts
++++ b/packages/element/src/frame.ts
+@@ -1103,6 +1103,23 @@ export const getFrameLikeTitle = (element: ExcalidrawFrameLikeElement) => {
+   return element.name === null ? getDefaultFrameName(element) : element.name;
+ };
+ 
++const frameNameCollator = new Intl.Collator(undefined, {
++  numeric: true,
++  sensitivity: "base",
++});
++
++/**
++ * The non-deleted frames among `elements`, ordered by the name they show,
++ * with numbers compared by value. Equal names keep their order.
++ */
++export const sortFramesByName = (
++  elements: readonly ExcalidrawElement[],
++): ExcalidrawFrameLikeElement[] => {
++  return getFrameLikeElements(getNonDeletedElements(elements)).sort((a, b) =>
++    frameNameCollator.compare(getFrameLikeTitle(a), getFrameLikeTitle(b)),
++  );
++};
++
+ export const getElementsOverlappingFrame = <T extends ExcalidrawElement>(
+   elements: readonly T[],
+   frame: ExcalidrawFrameLikeElement,

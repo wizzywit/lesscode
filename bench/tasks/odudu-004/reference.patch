@@ -1,0 +1,58 @@
+diff --git a/apps/admin-console/src/pages/subjects/services/claims.ts b/apps/admin-console/src/pages/subjects/services/claims.ts
+index bdb2a65..678ee4a 100644
+--- a/apps/admin-console/src/pages/subjects/services/claims.ts
++++ b/apps/admin-console/src/pages/subjects/services/claims.ts
+@@ -1,6 +1,7 @@
+ import type { Profile } from '#/pages/subjects/types/profile';
+ import { flagText } from '#/shared/lib/services/format';
+ import type { SectionFields } from '#/shared/lib/services/sectionSave';
++import { formatInZone, zoneProblem } from '#/shared/lib/services/zones';
+ 
+ type Claim = keyof Omit<Profile, 'email_verified' | 'phone_number_verified' | 'profile_updated_at'>;
+ 
+@@ -101,3 +102,14 @@ export function verificationFields(
+     },
+   };
+ }
++
++// What time it is for the subject, read in their `zoneinfo`; null without one,
++// or with a name the browser holds no zone for.
++export function localTimeLine(zoneinfo: string | null, now: Date): string | null {
++  if (zoneinfo === null || zoneinfo === '' || zoneProblem(zoneinfo) !== null) return null;
++  try {
++    return `Local time: ${formatInZone(now, zoneinfo)}`;
++  } catch {
++    return null;
++  }
++}
+diff --git a/apps/admin-console/src/pages/subjects/ui/SubjectRecordPage/ProfileTab.tsx b/apps/admin-console/src/pages/subjects/ui/SubjectRecordPage/ProfileTab.tsx
+index 5a31fa9..facc799 100644
+--- a/apps/admin-console/src/pages/subjects/ui/SubjectRecordPage/ProfileTab.tsx
++++ b/apps/admin-console/src/pages/subjects/ui/SubjectRecordPage/ProfileTab.tsx
+@@ -4,7 +4,7 @@ import {
+   useSubjectAccount,
+   type SubjectAccount,
+ } from '#/pages/subjects/use-cases/useSubjectAccount';
+-import type { ClaimField } from '#/pages/subjects/services/claims';
++import { localTimeLine, type ClaimField } from '#/pages/subjects/services/claims';
+ import {
+   useSubjectClaims,
+   useSubjectProfileRead,
+@@ -230,8 +230,15 @@ function ClaimInput({ claim, ...props }: ClaimProps & { claim: ClaimField }) {
+       return <BirthdateField {...props} />;
+     case 'gender':
+       return <GenderField {...props} />;
+-    case 'zone':
+-      return <TimeZoneField {...props} />;
++    case 'zone': {
++      const line = localTimeLine(props.value, new Date());
++      return (
++        <>
++          <TimeZoneField {...props} />
++          {line !== null && <p>{line}</p>}
++        </>
++      );
++    }
+     case 'locale':
+       return <LocaleField {...props} />;
+     case 'country':

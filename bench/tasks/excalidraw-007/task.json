@@ -1,0 +1,18 @@
+{
+  "id": "excalidraw-007",
+  "repo": "https://github.com/excalidraw/excalidraw.git",
+  "commit": "ea74995af2260a06eae269a4fc814d7b574dbd71",
+  "prompt": "Exported libraries are always saved as `library.excalidrawlib`, so people who export several times end up with `library (1).excalidrawlib`, `library (2).excalidrawlib` and no idea which is newest. Name the file after the newest item in the library instead: add an exported `getLibraryFileName(libraryItems)` to `packages/excalidraw/data/json.ts` that returns `library-YYYY-MM-DD-HHmm`, using the local date and time of the most recently created item (for example `library-2026-01-09-1742`, with zero-padded month, day, hour and minute), or just `library` when the library is empty. Use it when saving the library from the library menu. Default names elsewhere in the app must not change. Add tests.",
+  "setup": "yarn install --frozen-lockfile",
+  "test": "yarn vitest run packages/excalidraw/data packages/common packages/excalidraw/tests/contextmenu.test.tsx && yarn test:typecheck",
+  "expectedReuse": [
+    {
+      "symbol": "getDateTime",
+      "from": "packages/common/src/utils.ts"
+    }
+  ],
+  "heldOut": [
+    "packages/excalidraw/data/libraryExportName.test.ts"
+  ],
+  "heldOutTest": "yarn vitest run packages/excalidraw/data/libraryExportName.test.ts"
+}

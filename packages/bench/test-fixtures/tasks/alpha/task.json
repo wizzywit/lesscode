@@ -1,0 +1,8 @@
+{
+  "id": "alpha",
+  "repo": "https://example.com/repo.git",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "prompt": "Fix the off-by-one.",
+  "test": "pnpm test",
+  "expectedReuse": []
+}
