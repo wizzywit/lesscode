@@ -78,16 +78,32 @@ function decodePattern(value: string, escapeChar: string) {
   return text;
 }
 
-// A parameter that carries the raw text is a literal comparison only when the SQL does not feed it
-// to like/ilike (where % and _ stay wildcards) and compares it with strpos/position after folding
-// the case: lower()/upper() on the parameter, or the text lowercased before it was passed.
+// A parameter that carries the raw text is accepted in two cases only:
+// - the SQL escapes it: the parameter goes through a replace(...) chain, and the SQL has replace
+//   calls for both '%' and '_', before it reaches like/ilike;
+// - the SQL compares it literally and case-insensitively: strpos(a, b) with lower()/upper() on a,
+//   or position(x in y) with lower()/upper() on y, the parameter folded with lower()/upper() or
+//   already lowercased before it was passed, and the parameter not inside a like/ilike.
 function comparesLiterally(sql: string, name: string, value: string, search: string) {
   const param = `\\{\\{\\s*${name}\\b`;
+  const escaped =
+    new RegExp(`\\breplace\\s*\\(\\s*(?:replace\\s*\\(\\s*)*${param}`, 'i').test(sql) &&
+    /\breplace\s*\([^;]*'%'/i.test(sql) &&
+    /\breplace\s*\([^;]*'_'/i.test(sql) &&
+    /\bi?like\b/i.test(sql);
+
+  if (escaped) {
+    return true;
+  }
+
   const wildcard = new RegExp(`\\bi?like\\b[^{}]{0,80}${param}`, 'i');
   const folded = new RegExp(`\\b(lower|upper)\\s*\\(\\s*${param}`, 'i').test(sql);
-  const loweredBefore = value !== search && /\blower\s*\(/i.test(sql);
+  const loweredBefore = value === search.toLowerCase() && /\blower\s*\(/i.test(sql);
+  const columnFolded =
+    /\bstrpos\s*\(\s*(lower|upper)\s*\(/i.test(sql) ||
+    /\bposition\s*\((?:(?!\s+in\s+)[\s\S])*\s+in\s+(lower|upper)\s*\(/i.test(sql);
 
-  return /\b(strpos|position)\s*\(/i.test(sql) && !wildcard.test(sql) && (folded || loweredBefore);
+  return columnFolded && !wildcard.test(sql) && (folded || loweredBefore);
 }
 
 function expectLiteralSearch(sql: string, params: Record<string, any>, search: string, core: string) {

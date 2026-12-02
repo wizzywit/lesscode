@@ -10,7 +10,13 @@
 
 ## Held-out tests
 
-`src/queries/sql/sessions/search-text.test.ts`: mocks `@/lib/db`, `@/lib/prisma` and `@/lib/clickhouse` and calls both query functions. For the Postgres branch it reads every `{{param}}` the SQL references whose value carries the search text, and accepts each value if it is either the text itself (a literal comparison such as `strpos`/`position`) or a `%...%` pattern in which every `%`/`_` is escaped (backslash, or the character named in an `escape '<c>'` clause), compared case-insensitively. Cases: `50%_off`, a backslash, plain `Chrome`; with no search no `undefined` reaches the SQL or its parameters. ClickHouse must get the raw text. The test no longer requires `ilike`.
+`src/queries/sql/sessions/search-text.test.ts`: mocks `@/lib/db`, `@/lib/prisma` and `@/lib/clickhouse` and calls both query functions. For the Postgres branch it reads every `{{param}}` the SQL references whose value carries the search text, and accepts each value in one of three ways, compared case-insensitively with the search text:
+
+1. A `%...%` pattern in which every `%`/`_` is escaped (backslash, or the character named in an `escape '<c>'` clause). This is the reference's way.
+2. The raw text, when the SQL escapes it: the parameter goes through a `replace(...)` chain, the SQL has `replace` calls for both `'%'` and `'_'`, and it uses `like`/`ilike`.
+3. The raw text, when the SQL compares it literally and case-insensitively: `strpos(a, b)` with `lower(`/`upper(` on its first argument, or `position(x in y)` with `lower(`/`upper(` on the part after `in`; the parameter is folded with `lower(`/`upper(` or was lowercased before it was passed (the value equals the lowercased search text, and the SQL has `lower(`); and the parameter is not inside a `like`/`ilike` (within 80 characters after the keyword).
+
+A raw parameter passed to `like`/`ilike` without the escape (the bug), a case-sensitive `strpos`, and `strpos(col, lower({{search}}))` (the column side not folded) are rejected. Cases: `50%_off`, a backslash, plain `Chrome`; with no search no `undefined` reaches the SQL or its parameters. ClickHouse must get the raw text. The test no longer requires `ilike`.
 
 ## Validation (fresh workspace, `CI=true`)
 
@@ -44,7 +50,7 @@ Setup is now `pnpm install --frozen-lockfile && DATABASE_URL=postgresql://localh
 
 ## Changed after the baseline
 
-The literal branch of `search-text.test.ts` accepted the raw search text for any SQL. It now accepts a parameter that equals the search text only when the SQL also compares it literally and case-insensitively: `strpos(` or `position(` somewhere, `lower(`/`upper(` on that parameter (or the text lowercased before it is passed), and the parameter not inside a `like`/`ilike`. Before, a patch that passed the raw text to `ilike {{search}}` passed although `%` and `_` stayed wildcards (and "anywhere in the value" was lost), and so did a case-sensitive `strpos`. The `%...%` branch with every wildcard escaped is unchanged, so the three baseline patches (all `%${escapeLikeValue(search)}%` with `ilike`) are unaffected. The full-check results of the 3 baseline rounds used the old held-out file; hidden-test results are computed by `bench rescore` with the new one. The edit was written without a workspace run: validate with `bench run --reference --task umami-001`, and check that a patch that keeps `ilike` with the raw text fails.
+The literal branch of `search-text.test.ts` accepted the raw search text for any SQL. It now accepts it only under rules 2 and 3 of "Held-out tests" above: a SQL-side `replace(...)` escape of `%` and `_`, or a literal case-insensitive comparison (`strpos`/`position` with the column side and the parameter case-folded, the parameter not inside a `like`/`ilike`). Before, a patch that passed the raw text to `ilike {{search}}` passed although `%` and `_` stayed wildcards (and "anywhere in the value" was lost), and so did a case-sensitive `strpos`. The `%...%` branch with every wildcard escaped is unchanged, so the three baseline patches (all `%${escapeLikeValue(search)}%` with `ilike`) are unaffected. The full-check results of the 3 baseline rounds used the old held-out file; hidden-test results are computed by `bench rescore` with the new one. The edit was written without a workspace run: validate with `bench run --reference --task umami-001`, and check that a patch that keeps `ilike` with the raw text fails.
 
 ### Validation of the tightened literal branch (2026-12-02, harness 54f68ab, `--reference`)
 
