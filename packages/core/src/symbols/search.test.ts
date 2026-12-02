@@ -20,6 +20,8 @@ const file = (path: string, exports: ExportedSymbol[], extra: Partial<FileRecord
   reExports: [],
   imports: [],
   memberUses: [],
+  globalUses: [],
+  locals: [],
   resolved: {},
   ...extra,
 })

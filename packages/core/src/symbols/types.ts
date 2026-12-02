@@ -45,5 +45,9 @@ export interface FileRecord {
   reExports: ReExport[]
   imports: ImportRecord[]
   memberUses: string[]
+  /** `Global.member` paths whose receiver nothing in the file declares or imports, such as `Intl.Collator`. */
+  globalUses: string[]
+  /** Top-level declarations that are not exported, with the names each one uses. */
+  locals: { name: string; uses: string[] }[]
   resolved: Record<string, string | null>
 }

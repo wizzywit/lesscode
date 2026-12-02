@@ -130,6 +130,44 @@ describe('extractFile memberUses', () => {
   })
 })
 
+describe('extractFile destructured and global member uses', () => {
+  it('records members destructured from an import as member uses', () => {
+    const text = "import prisma from '@/lib/prisma'; export function q() { const { getTimestampDiffSQL, rawQuery: raw, ...rest } = prisma }"
+    expect(extractFile('a.ts', text).memberUses).toEqual(['prisma.getTimestampDiffSQL', 'prisma.rawQuery'])
+  })
+
+  it('records member paths of identifiers that nothing in the file declares or imports', () => {
+    const text = [
+      "import { g } from './g'",
+      'const local = { a: 1 }',
+      'function f(param: { b: number }) { return param.b + local.a + g.c }',
+      'const c = new Intl.Collator()',
+      'const { DateTimeFormat } = Intl',
+      'const n = Math.max(1, 2)',
+    ].join('\n')
+    const r = extractFile('a.ts', text)
+    expect(r.globalUses).toEqual(['Intl.Collator', 'Intl.DateTimeFormat', 'Math.max'])
+    expect(r.memberUses).toEqual(['g.c'])
+  })
+})
+
+describe('extractFile locals', () => {
+  it('records the uses of top-level declarations that are not exported', () => {
+    const text = [
+      "import { splitPage } from './page'",
+      'const collator = new Intl.Collator()',
+      'function helper(rows: number[]) { return splitPage(rows, 2) }',
+      'export function list() { return helper([]) }',
+      'const hidden = 1',
+      'export { hidden as shown }',
+    ].join('\n')
+    expect(extractFile('a.ts', text).locals).toEqual([
+      { name: 'collator', uses: ['Intl'] },
+      { name: 'helper', uses: ['splitPage'] },
+    ])
+  })
+})
+
 describe('extractFile resilience', () => {
   it('survives a syntax error', () => {
     const r = extractFile('a.ts', 'export function ok() {}\nexport function (')

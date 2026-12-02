@@ -162,6 +162,21 @@ describe('updateIndex files', () => {
     expect(index.files['src/a.ts']?.resolved['./b']).toBe('src/b.ts')
   })
 
+  it('re-extracts a cached record written before locals and global uses were recorded', async () => {
+    await updateIndex(root, { dependencies: false })
+    const cacheFile = await defaultCacheFile(root)
+    const old = JSON.parse(readFileSync(cacheFile, 'utf8'))
+    for (const record of Object.values(old.files) as Record<string, unknown>[]) {
+      delete record.locals
+      delete record.globalUses
+    }
+    writeFileSync(cacheFile, JSON.stringify(old))
+    const c = counting()
+    const index = await updateIndex(root, { dependencies: false, extract: c.extract })
+    expect(c.calls.sort()).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(index.files['src/a.ts']).toMatchObject({ locals: [], globalUses: [] })
+  })
+
   it('leaves no temp file when the cache cannot be renamed into place', async () => {
     const cacheFile = join(root, 'blocked')
     mkdirSync(cacheFile)

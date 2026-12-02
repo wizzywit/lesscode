@@ -414,11 +414,28 @@ export function extractFile(path: string, text: string): Extracted {
     if (i.namespace) importLocals.add(i.namespace)
     for (const n of i.names) importLocals.add(n.local)
   }
+  // identifiers that nothing in the file declares or imports: platform globals such as `Intl`
+  const declared = new Set<string>(importLocals)
+  const collect = (n: ts.Node): void => {
+    if (ts.isIdentifier(n) && isDeclarationName(n)) declared.add(n.text)
+    ts.forEachChild(n, collect)
+  }
+  collect(sf)
   const members = new Set<string>()
+  const globals = new Set<string>()
+  const member = (receiver: string, name: string): void => {
+    if (importLocals.has(receiver)) members.add(`${receiver}.${name}`)
+    else if (!declared.has(receiver)) globals.add(`${receiver}.${name}`)
+  }
   const callImports = new Set<string>()
   const visit = (n: ts.Node): void => {
-    if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && importLocals.has(n.expression.text)) {
-      members.add(`${n.expression.text}.${n.name.text}`)
+    if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression)) {
+      member(n.expression.text, n.name.text)
+    } else if (ts.isVariableDeclaration(n) && ts.isObjectBindingPattern(n.name) && n.initializer && ts.isIdentifier(n.initializer)) {
+      for (const e of n.name.elements) {
+        const key = e.propertyName ?? (e.dotDotDotToken ? undefined : e.name)
+        if (key && (ts.isIdentifier(key) || ts.isStringLiteralLike(key))) member(n.initializer.text, key.text)
+      }
     } else if (
       ts.isElementAccessExpression(n) &&
       ts.isIdentifier(n.expression) &&
@@ -443,5 +460,8 @@ export function extractFile(path: string, text: string): Extracted {
   }
   visit(sf)
 
-  return { path, exports, reExports, imports, memberUses: [...members].sort() }
+  const exportedLocals = new Set(exports.map((e) => e.localName ?? e.name))
+  const unexported = [...locals].filter(([name]) => !exportedLocals.has(name)).map(([name, decl]) => ({ name, uses: decl.uses() }))
+
+  return { path, exports, reExports, imports, memberUses: [...members].sort(), globalUses: [...globals].sort(), locals: unexported }
 }

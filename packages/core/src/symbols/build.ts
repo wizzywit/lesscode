@@ -193,6 +193,8 @@ const validRecord = (r: unknown): r is FileRecord => {
     Array.isArray(f.reExports) &&
     Array.isArray(f.imports) &&
     Array.isArray(f.memberUses) &&
+    Array.isArray(f.globalUses) &&
+    Array.isArray(f.locals) &&
     typeof f.resolved === 'object'
   )
 }
