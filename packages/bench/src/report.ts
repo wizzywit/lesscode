@@ -84,6 +84,7 @@ function resultCells(r: RunResult): string[] {
     num(m.dependenciesAdded),
     num(m.dependenciesCoveredByPlatform),
     `${num(m.reuseHits)}/${m.reuseExpected}`,
+    `${num(m.reuseHitsIndexed ?? null)}/${m.reuseExpected}`,
     num(totalTokens(agent.tokens)),
     usd(agent.costUsd),
     duration(agent.durationMs),
@@ -127,9 +128,14 @@ function sumOf(results: RunResult[], pick: (r: RunResult) => number | null, scop
   return marked(values.length ? String(sum(values)) : NA, excluded)
 }
 
-function reuseOf(results: RunResult[], scope: Scope, withRate = false): string {
-  const counted = results.filter((r) => inScope(r, scope) && r.metrics.reuseHits !== null)
-  const hits = sum(counted.map((r) => r.metrics.reuseHits ?? 0))
+const proxyReuse = (r: RunResult): number | null => r.metrics.reuseHits
+/** Null in results written before the index reuse existed, where the field is missing. */
+const indexReuse = (r: RunResult): number | null => r.metrics.reuseHitsIndexed ?? null
+
+/** Hits over expected, from the runs in scope that have a value; the rest count as excluded. */
+function reuseOf(results: RunResult[], scope: Scope, pick = proxyReuse, withRate = false): string {
+  const counted = results.filter((r) => inScope(r, scope) && pick(r) != null)
+  const hits = sum(counted.map((r) => pick(r) ?? 0))
   const expected = sum(counted.map((r) => r.metrics.reuseExpected))
   const rate = withRate && expected ? ` (${Math.round((hits / expected) * 100)}%)` : ''
   return marked(counted.length ? `${hits}/${expected}${rate}` : NA, results.length - counted.length)
@@ -173,6 +179,7 @@ const SCOPED_METRICS: [string, (results: RunResult[], scope: Scope) => string][]
   ['Dependencies covered by platform', (rs, s) => sumOf(rs, (r) => r.metrics.dependenciesCoveredByPlatform, s)],
   ['Dependencies missing from registry', (rs, s) => sumOf(rs, (r) => r.metrics.dependenciesMissingFromRegistry, s)],
   ['Reuse hits', (rs, s) => reuseOf(rs, s)],
+  ['Reuse (index)', (rs, s) => reuseOf(rs, s, indexReuse)],
 ]
 
 function variantTotals(variant: string, results: RunResult[]): string {
@@ -204,7 +211,7 @@ function variantTotals(variant: string, results: RunResult[]): string {
 
 const RESULT_HEADER = [
   'Task', 'Variant', 'Status', 'Full check', 'Hidden tests', 'Base tests pass', 'Source +/-', 'Source changed', 'Net source',
-  'Test lines', 'Docs +/-', 'Duplicates added', 'Deps +', 'Platform-covered', 'Reuse hits/expected', 'Tokens', 'Cost',
+  'Test lines', 'Docs +/-', 'Duplicates added', 'Deps +', 'Platform-covered', 'Reuse hits/expected', 'Reuse (index)', 'Tokens', 'Cost',
   'Wall time', 'Warnings',
 ]
 
@@ -240,7 +247,8 @@ function render(header: string[], rows: string[], results: RunResult[], warnings
     '# Benchmark report',
     '',
     ...warnings,
-    'Reuse = proxy: expected helpers newly referenced in source.',
+    'Reuse (proxy) = expected helpers newly referenced by name in source. ' +
+      'Reuse (index) = expected helpers newly imported or called according to the symbol index, extract-and-wrap included.',
     'Tokens = input + output + cache read + cache creation.',
     '',
     ...table(header, rows),
@@ -289,7 +297,7 @@ function acrossRuns(results: RunResult[]): string[] {
         String(runs.filter((r) => inScope(r, 'passing')).length),
         medianOf(runs, sourceChanged, 'passing'),
         medianOf(runs, (r) => r.metrics.duplicatedBlocksAdded, 'passing'),
-        reuseOf(runs, 'passing', true),
+        reuseOf(runs, 'passing', runs.every((r) => indexReuse(r) !== null) ? indexReuse : proxyReuse, true),
         medianOf(runs, (r) => r.agent.costUsd, 'passing', usd),
       ]))
     }
@@ -302,7 +310,8 @@ function acrossRuns(results: RunResult[]): string[] {
     '## Per task, across runs',
     '',
     'Per task, the medians use passing runs only. Passing runs: the ok runs whose hidden tests passed ' +
-      '(the full check, for runs without a held-out result). "(k excluded)" counts the other runs.',
+      '(the full check, for runs without a held-out result). "(k excluded)" counts the other runs. ' +
+      'Reuse hit rate uses the index reuse when every run of the task and variant has it, else the proxy.',
     '',
     ...table(header, rows),
     '',

@@ -399,7 +399,28 @@ describe('renderReport', () => {
   it('counts warnings per row and notes that reuse is a proxy', () => {
     const md = renderReport([result({ warnings: ['changed .gitignore', 'added jscpd:ignore in a.ts'] })])
     expect(md).toMatch(/\| 2 \|$/m)
-    expect(md).toContain('Reuse = proxy: expected helpers newly referenced in source.')
+    expect(md).toContain(
+      'Reuse (proxy) = expected helpers newly referenced by name in source. ' +
+        'Reuse (index) = expected helpers newly imported or called according to the symbol index, extract-and-wrap included.',
+    )
+  })
+
+  const withoutIndex = (r: RunResult): RunResult => {
+    delete (r.metrics as Partial<RunResult['metrics']>).reuseHitsIndexed
+    delete (r.metrics as Partial<RunResult['metrics']>).reuseWrapped
+    return r
+  }
+
+  it('shows the index reuse per row next to the proxy', () => {
+    const md = renderReport([result({ task: 'a', hits: 0, indexed: 2 }), withoutIndex(result({ task: 'b', hits: 1 }))])
+    expect(md).toContain('| Reuse hits/expected | Reuse (index) | Tokens |')
+    expect(md).toMatch(/\| a \| baseline \|.*\| 0\/2 \| 2\/2 \| 150 \|/)
+    expect(md).toMatch(/\| b \| baseline \|.*\| 1\/2 \| n\/a\/2 \| 150 \|/)
+  })
+
+  it('counts only the results that have the index reuse, never a missing value as 0', () => {
+    const md = renderReport([result({ task: 'a', indexed: 2 }), withoutIndex(result({ task: 'a' }))])
+    expect(md).toContain('| Reuse (index) | 2/2 (1 excluded) | 2/2 (1 excluded) |')
   })
 })
 
@@ -471,6 +492,24 @@ describe('renderMultiRunReport', () => {
     expect(md).toContain('| a | baseline | 4 | 50% | n/a (4 excluded) | 0 | 2 | 15 (2 excluded) | 2 (2 excluded) | 3/4 (75%) (2 excluded) | $0.30 (2 excluded) |')
     expect(md).toContain('| b | baseline | 2 | 50% | n/a (2 excluded) | 0 | 1 |')
     expect(md).toContain('Per task, the medians use passing runs only')
+  })
+
+  it('uses the index reuse for the per-task hit rate when every run of the task has it, else the proxy', () => {
+    const both = renderMultiRunReport([
+      { run: 'r1', results: [result({ task: 'a', hits: 0, indexed: 2 })] },
+      { run: 'r2', results: [result({ task: 'a', hits: 0, indexed: 1 })] },
+    ])
+    expect(both).toMatch(/\| a \| baseline \| 2 \|.*\| 3\/4 \(75%\) \| \$0\.50 \|/)
+    const missing = renderMultiRunReport([
+      { run: 'r1', results: [result({ task: 'a', hits: 0, indexed: 2 })] },
+      { run: 'r2', results: [(() => {
+        const r = result({ task: 'a', hits: 1 })
+        delete (r.metrics as Partial<RunResult['metrics']>).reuseHitsIndexed
+        return r
+      })()] },
+    ])
+    expect(missing).toMatch(/\| a \| baseline \| 2 \|.*\| 1\/4 \(25%\) \| \$0\.50 \|/)
+    expect(missing).toContain('Reuse hit rate uses the index reuse when every run of the task and variant has it, else the proxy.')
   })
 
   it('flags mixed agent versions per run', () => {
