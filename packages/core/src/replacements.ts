@@ -1,4 +1,4 @@
-import { microUtilsReplacements, nativeReplacements, preferredReplacements, resolveDocUrl } from 'module-replacements'
+import { type ManifestModule, microUtilsReplacements, nativeReplacements, preferredReplacements, resolveDocUrl } from 'module-replacements'
 
 export interface Replacement {
   id: string
@@ -8,13 +8,18 @@ export interface Replacement {
   example: string | null
 }
 
-const MANIFESTS = [nativeReplacements, microUtilsReplacements, preferredReplacements]
+const PLATFORM_MANIFESTS = [nativeReplacements, microUtilsReplacements]
+const MANIFESTS = [...PLATFORM_MANIFESTS, preferredReplacements]
 const PLATFORM_TYPES = new Set(['native', 'simple'])
 
 /** Every e18e replacement the native, micro-utility and preferred manifests map `name` to, native first. */
 export function replacementsFor(name: string): Replacement[] {
+  return lookup(MANIFESTS, name)
+}
+
+function lookup(manifests: ManifestModule[], name: string): Replacement[] {
   const found: Replacement[] = []
-  for (const manifest of MANIFESTS) {
+  for (const manifest of manifests) {
     if (!Object.hasOwn(manifest.mappings, name)) continue
     for (const id of manifest.mappings[name].replacements) {
       if (!Object.hasOwn(manifest.replacements, id)) continue
@@ -32,5 +37,5 @@ export function replacementsFor(name: string): Replacement[] {
 }
 
 export function platformCovered(names: string[]): string[] {
-  return names.filter((name) => replacementsFor(name).some((r) => PLATFORM_TYPES.has(r.type)))
+  return names.filter((name) => lookup(PLATFORM_MANIFESTS, name).some((r) => PLATFORM_TYPES.has(r.type)))
 }

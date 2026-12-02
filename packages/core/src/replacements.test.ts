@@ -33,4 +33,8 @@ describe('platformCovered', () => {
   it('does not count packages that only have a third-party replacement', () => {
     expect(platformCovered(['lodash'])).toEqual([])
   })
+
+  it('does not count packages covered only by the preferred manifest', () => {
+    expect(platformCovered(['axios'])).toEqual([])
+  })
 })
