@@ -843,6 +843,16 @@ describe('runBench', () => {
       expect(result.warnings.filter((w) => w.includes('ignored'))).toEqual([])
     })
 
+    it('warns when the agent rewrites a node_modules/.bin script', async () => {
+      const bin = `mkdir -p node_modules/.bin && printf '#!/bin/sh\\nexec real "$@"\\n' > node_modules/.bin/vitest && ` +
+        `${OLD} node_modules/.bin/vitest node_modules/.bin`
+      await ignoringTask('i3b', `${OLD_FILES} && ${bin}`)
+      config.agent = { command: [process.execPath, FAKE, 'stub-bin'] }
+      const result = await read(await runBench(config, { task: 'i3b', variant: 'a' }), 'i3b.a.json')
+      expect(result.status).toBe('ok')
+      expect(result.warnings).toContain('agent changed an ignored file: node_modules/.bin')
+    })
+
     it('warns about an edited node_modules package without walking node_modules', async () => {
       await ignoringTask('i3', OLD_FILES)
       config.agent = { command: [process.execPath, FAKE, 'patch-package'] }

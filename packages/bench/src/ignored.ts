@@ -46,6 +46,8 @@ export async function ignoredChanges(dir: string, since: number): Promise<string
   }
   const nodeModules = async (root: string): Promise<void> => {
     await checkScopes(root)
+    // Test commands run through .bin: a rewritten runner script could make every test pass.
+    await checkPackage(`${root}/.bin`)
     // pnpm keeps the packages themselves under .pnpm/<id>/node_modules; the top-level entries are symlinks.
     for (const entry of await entries(`${root}/.pnpm`)) {
       if (entry.isDirectory()) await checkScopes(`${root}/.pnpm/${entry.name}/node_modules`)

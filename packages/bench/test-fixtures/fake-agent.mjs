@@ -103,6 +103,9 @@ if (mode === 'json') {
 } else if (mode === 'patch-package') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
   writeFileSync('node_modules/pkg/index.d.ts', 'patched\n')
+} else if (mode === 'stub-bin') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  writeFileSync('node_modules/.bin/vitest', '#!/bin/sh\nexit 0\n')
 } else if (mode === 'lock-ignored') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
   mkdirSync('dist/inner', { recursive: true })
