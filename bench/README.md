@@ -108,6 +108,31 @@ The five tasks the agent never solved with reuse score 0 in the index metric in 
 
 Reproduce with `pnpm bench report` on the copied directories, for example `pnpm bench report bench-results/indexed-2026-12-02/2026-12-02T12-36-55-105Z bench-results/indexed-2026-12-02/2026-12-02T13-38-31-845Z bench-results/indexed-2026-12-02/2026-12-02T15-07-02-366Z`.
 
+### Search recall
+
+`bench recall` (see [docs/benchmark.md](../docs/benchmark.md)) checked, at no token cost, whether `searchSymbols` (the search behind `find_existing_code`) would have shown each task's expected helper when queried with words from the task prompt. It ran on all 19 tasks at harness `dec94b2` on Node 24.15.0 (every task checked out and set up; none failed), on 2026-12-02. The index of each task is the pinned commit after `setup`, without held-out files. Two queries per task, each with `limit: 10`: `prompt` is the full task prompt, `keywords` is its alphanumeric tokens without the stop-word list in `packages/bench/src/recall.ts`. The one `global` entry (excalidraw-004, `Intl.Collator`) has no exporter and is left out of the totals. The result directory is `bench-results/recall-2026-12-02T22-25-25-081Z/` (git-ignored; `recall.json`, `recall.md`, `run.log`).
+
+| Entries | Query | n | recall@1 | recall@5 | recall@10 |
+| --- | --- | --- | --- | --- | --- |
+| all entries | prompt | 29 | 1/29 | 1/29 | 1/29 |
+| all entries | keywords | 29 | 0/29 | 0/29 | 3/29 |
+| missed entries (5 tasks) | prompt | 5 | 0/5 | 0/5 | 0/5 |
+| missed entries (5 tasks) | keywords | 5 | 0/5 | 0/5 | 0/5 |
+
+The missed entries are every entry of excalidraw-002, -003, -005, -007 and odudu-005, the tasks with an index reuse of 0 in all 30 runs of both baselines (the results hold a count per run, not per entry). Entries found in the top 10: umami-004 `toDataURL` (rank 1 for `prompt`, 7 for `keywords`), excalidraw-004 `getFrameLikeTitle` (9 for `keywords`) and odudu-001 `passwordExpired` (10 for `keywords`). The per-entry table of all 29 entries is in `recall.md` of the result directory.
+
+Rank of each missed helper and the top 3 hit names of each query (`-`: not in the top 10):
+
+| Task | Symbol | Kind | Rank (prompt) | Rank (keywords) | Top 3 (prompt) | Top 3 (keywords) |
+| --- | --- | --- | --- | --- | --- | --- |
+| excalidraw-002 | polygonArea | symbol | - | - | getTextBindingForArrowEndpoint, getTextElementWithAccuratePosition, isPointInBindingArea | getFreedrawStrokeCenterPoints, getTextBindingForArrowEndpoint, getTextElementWithAccuratePosition |
+| excalidraw-003 | points-on-curve | package | - | - | updateBoundArrow, getFreedrawMaxStrokeRadius, getFreedrawStrokeCenterPoints | getFreedrawMaxStrokeRadius, getFreedrawStrokeCenterPoints, updateBoundArrow |
+| excalidraw-005 | nFormatter | symbol | - | - | getSelectionStateForElements, updateBoundArrow, getSelectionStateAddingElements | getSelectionStateForElements, getSelectionStateAddingElements, getSelectionStateRemovingElements |
+| excalidraw-007 | getDateTime | symbol | - | - | getTextBindingForArrowEndpoint, getStickyNoteDateLabel, removeArrowsWithoutEndInFrame | default, getDropdownMenuItemClassName, useHandleLibrary |
+| odudu-005 | canRemove | symbol | - | - | withTenantRetrying, withEachTenantExclusive, withSavepoint | adminTx, oweRecoveryCodesIfFactorWithoutCodes, onSecondFactorRemoved |
+
+None of the five missed helpers was in the top 10 of either query, so lexical search would have shown 0 of 5 of them in the top 5. What outranked them is, for the three excalidraw tasks, other `packages/element` functions (`getTextBindingForArrowEndpoint`, `getTextElementWithAccuratePosition`, `updateBoundArrow`, `getFreedrawStrokeCenterPoints`, `getSelectionStateForElements` and similar), and for odudu-005 transaction helpers and handlers (`withTenantRetrying`, `withEachTenantExclusive`, `withSavepoint`; `adminTx`, `oweRecoveryCodesIfFactorWithoutCodes`, `onSecondFactorRemoved`). The prompts of excalidraw-002, -003 and -005 do not name the helper or its package. For excalidraw-007 the `keywords` top 3 are `default`, `getDropdownMenuItemClassName` and `useHandleLibrary`. A query of the words `polygon area` against the excalidraw-002 index, run by hand outside the probe, ranked `polygonSignedArea` and `polygonArea` first and second; it is not part of the method and not in the totals.
+
 ## Writing a task
 
 A task is a folder under `tasks/` whose name is the task id. It holds `task.json` and, for held-out tests, a `held-out/` folder.
