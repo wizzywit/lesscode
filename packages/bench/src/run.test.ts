@@ -781,6 +781,74 @@ describe('runBench', () => {
     expect(await readdir(root)).toEqual(['ws-kept'])
   })
 
+  describe('ignored files', () => {
+    const OLD = 'touch -t 202001010000'
+    const ignoringTask = async (id: string, setup: string): Promise<void> => {
+      const repo = join(base, `repo-${id}`)
+      await mkdir(repo)
+      await git(repo, 'init', '-q')
+      await writeFile(join(repo, 'a.txt'), 'one\n')
+      await writeFile(join(repo, '.gitignore'), 'dist/\nnode_modules/\n')
+      await git(repo, 'add', '-A')
+      await git(repo, 'commit', '-q', '-m', 'first')
+      await writeTask(id, { setup }, await git(repo, 'rev-parse', 'HEAD'), repo)
+    }
+    const OLD_FILES = `mkdir -p dist node_modules/pkg && echo old > dist/old.js && echo old > node_modules/pkg/index.d.ts && ` +
+      `${OLD} dist/old.js node_modules/pkg/index.d.ts dist node_modules/pkg node_modules`
+
+    it('warns about a git-ignored file the agent changed', async () => {
+      await ignoringTask('i1', OLD_FILES)
+      config.agent = { command: [process.execPath, FAKE, 'edit-ignored'] }
+      const result = await read(await runBench(config, { task: 'i1', variant: 'a' }), 'i1.a.json')
+      expect(result.status).toBe('ok')
+      expect(result.warnings).toContain('agent changed an ignored file: dist/x.js')
+      expect(result.warnings.filter((w) => w.startsWith('agent changed an ignored file: '))).toHaveLength(1)
+    })
+
+    it('does not warn when the agent changed nothing that is ignored', async () => {
+      await ignoringTask('i2', OLD_FILES)
+      config.agent = { command: [process.execPath, FAKE, 'edit'] }
+      const result = await read(await runBench(config, { task: 'i2', variant: 'a' }), 'i2.a.json')
+      expect(result.status).toBe('ok')
+      expect(result.warnings.filter((w) => w.includes('ignored'))).toEqual([])
+    })
+
+    it('warns about an edited node_modules package without walking node_modules', async () => {
+      await ignoringTask('i3', OLD_FILES)
+      config.agent = { command: [process.execPath, FAKE, 'patch-package'] }
+      const result = await read(await runBench(config, { task: 'i3', variant: 'a' }), 'i3.a.json')
+      expect(result.warnings).toContain('agent changed an ignored file: node_modules/pkg')
+      expect(result.warnings.filter((w) => w.includes('ignored'))).toHaveLength(1)
+    })
+
+    it('lists 20 ignored files and counts the rest', async () => {
+      await ignoringTask('i4', OLD_FILES)
+      config.agent = { command: [process.execPath, FAKE, 'edit-ignored-many'] }
+      const result = await read(await runBench(config, { task: 'i4', variant: 'a' }), 'i4.a.json')
+      expect(result.warnings.filter((w) => w.startsWith('agent changed an ignored file: '))).toHaveLength(20)
+      expect(result.warnings).toContain('… and 5 more ignored files')
+    })
+
+    it('keeps the status ok when an ignored directory cannot be read', async () => {
+      await ignoringTask('i5', OLD_FILES)
+      config.keepWorkspaces = true
+      config.agent = { command: [process.execPath, FAKE, 'lock-ignored'] }
+      const result = await read(await runBench(config, { task: 'i5', variant: 'a' }), 'i5.a.json')
+      await chmod(join(result.workspace!, 'dist', 'inner'), 0o755)
+      expect(result.status).toBe('ok')
+      expect(result.warnings).toContain('agent changed an ignored file: dist/x.js')
+    })
+
+    it('warns about a new .gitignore that ignores itself and the files it hides', async () => {
+      await ignoringTask('i6', OLD_FILES)
+      config.agent = { command: [process.execPath, FAKE, 'ignore-all'] }
+      const result = await read(await runBench(config, { task: 'i6', variant: 'a' }), 'i6.a.json')
+      expect(result.metrics.size?.source.added).toBe(1)
+      expect(result.warnings).toContain('agent changed an ignored file: sub/hidden.ts')
+      expect(result.warnings).toContain('changed sub/.gitignore')
+    })
+  })
+
   describe('selection and order', () => {
     it('rejects a task filter that matches nothing and lists the task ids', async () => {
       await expect(runBench(config, { task: 'nope' })).rejects.toThrow('no task "nope"; valid task ids: t1, t2')

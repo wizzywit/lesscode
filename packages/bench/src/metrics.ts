@@ -209,7 +209,7 @@ export function reuseHits(patch: string, expected: BenchTask['expectedReuse']): 
   return expected.filter(({ symbol, alternatives = [] }) => [symbol, ...alternatives].some(reused)).length
 }
 
-const HIDING_FILES = new Set(['.gitignore', '.gitattributes'])
+export const HIDING_FILES = new Set(['.gitignore', '.gitattributes'])
 const TEST_CONFIG =
   /^(?:(?:vitest|jest|vite)\.config\.[^/]+|vitest\.(?:workspace|setup)\.[^/]+|setupTests\.[^/]+|\.dependency-cruiser\.[^/]+|tsconfig[^/]*\.json)$/
 

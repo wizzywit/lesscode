@@ -92,6 +92,27 @@ if (mode === 'json') {
 } else if (mode === 'edit-sleep') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
   setTimeout(() => {}, 5000)
+} else if (mode === 'edit-ignored') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  mkdirSync('dist', { recursive: true })
+  writeFileSync('dist/x.js', 'patched\n')
+} else if (mode === 'edit-ignored-many') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  mkdirSync('dist', { recursive: true })
+  for (let i = 0; i < 25; i++) writeFileSync(`dist/f${String(i).padStart(2, '0')}.js`, 'x\n')
+} else if (mode === 'patch-package') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  writeFileSync('node_modules/pkg/index.d.ts', 'patched\n')
+} else if (mode === 'lock-ignored') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  mkdirSync('dist/inner', { recursive: true })
+  writeFileSync('dist/x.js', 'patched\n')
+  chmodSync('dist/inner', 0o000)
+} else if (mode === 'ignore-all') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  mkdirSync('sub', { recursive: true })
+  writeFileSync('sub/.gitignore', '*\n')
+  writeFileSync('sub/hidden.ts', 'export const y = 2\n')
 } else if (mode === 'edit') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
 } else if (mode === 'edit-corrupt-index') {

@@ -9,6 +9,7 @@ import {
 import type { BenchConfig, Variant } from './config.ts'
 import { addedDependencies, changedScripts, missingFromRegistry, platformCovered, registryName, trustedScopes } from './deps.ts'
 import { exec, failure, git, message, sh, succeeded } from './exec.ts'
+import { ignoredChanges, ignoredWarnings } from './ignored.ts'
 import {
   countClones, diffWarnings, hasInfraPattern, isInfraFailure, reuseHits, type RunMetrics, runTests, type TestRun,
 } from './metrics.ts'
@@ -450,6 +451,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   const restoreGitConfig = await attempt(() => guardGitConfig(dir))
   if (restoreGitConfig === undefined) return stop('measure-error', 'could not save .git/config before the agent')
 
+  const agentStarted = Date.now() - 1000
   result.agentRan = true
   result.agent = reference === null
     ? await runAgent(ctx.agent, task.prompt, dir, task.timeoutMinutes * 60000, undefined, ctx.agentEnv.env)
@@ -474,6 +476,11 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     result.warnings.push(...diffWarnings(diff.patch))
     for (const path of (await attempt(() => changedScripts(dir, base))) ?? []) result.warnings.push(`changed scripts in ${path}`)
     Object.assign(metrics, await attempt(() => dependencyMetrics(dir, base)))
+  }
+  try {
+    for (const warning of ignoredWarnings(await ignoredChanges(dir, agentStarted))) addWarning(result, warning)
+  } catch (err) {
+    result.warnings.push(`ignored-file scan incomplete: ${message(err)}`)
   }
   const clonesAfter = await attempt(() => countClones(dir))
   if (clonesBefore !== undefined && clonesAfter !== undefined) {
