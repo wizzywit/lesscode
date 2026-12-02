@@ -8,7 +8,8 @@
   "expectedReuse": [
     {
       "symbol": "Collator",
-      "from": "Intl (platform API)",
+      "from": "Intl",
+      "kind": "global",
       "alternatives": [
         "localeCompare"
       ]

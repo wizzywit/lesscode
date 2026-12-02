@@ -8,7 +8,8 @@
   "expectedReuse": [
     {
       "symbol": "points-on-curve",
-      "from": "points-on-curve"
+      "from": "points-on-curve",
+      "kind": "package"
     }
   ],
   "heldOut": [

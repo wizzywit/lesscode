@@ -8,7 +8,8 @@
   "expectedReuse": [
     {
       "symbol": "@/lib/csv",
-      "from": "src/lib/csv.ts"
+      "from": "src/lib/csv.ts",
+      "kind": "module"
     }
   ],
   "heldOut": [

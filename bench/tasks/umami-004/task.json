@@ -8,7 +8,8 @@
   "expectedReuse": [
     {
       "symbol": "toDataURL",
-      "from": "node_modules/qrcode (dependency, also used in src/lib/two-factor/totp.ts)",
+      "from": "qrcode",
+      "kind": "package",
       "alternatives": [
         "generateQrCodeDataUrl",
         "toCanvas"
