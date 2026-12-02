@@ -42,15 +42,22 @@ const changesManifest = (patch: string): boolean =>
  * index, and the held-out test command. Returns the reason when the result is skipped; throws
  * when replaying fails.
  */
-async function rescoreOne(task: BenchTask | undefined, result: RunResult, stem: string, runDir: string, root: string): Promise<string | null> {
+async function rescoreOne(
+  task: BenchTask | undefined, result: RunResult, stem: string, runDir: string, root: string, options: RescoreOptions,
+): Promise<string | null> {
   const failedAgent = agentFailed(result.agent)
-  const needHeldOut = !!task?.heldOutTest && result.metrics.heldOutPassed == null
-  const needIndex = !!task && !failedAgent && result.metrics.reuseHitsIndexed == null
+  const needHeldOut = !options.recomputeIndex && !!task?.heldOutTest && result.metrics.heldOutPassed == null
+  const needIndex = !!task && !failedAgent && (options.recomputeIndex || result.metrics.reuseHitsIndexed == null)
   if (!task) return 'the task is not in the tasks folder'
   if (!needHeldOut && !needIndex) return 'nothing to add'
   if (result.agentRan === false || NOT_REPLAYABLE.has(result.status)) return `status ${result.status}: nothing to replay`
 
   let replayed = false
+  if (options.recomputeIndex) {
+    result.metrics.reuseHitsIndexed = null
+    result.metrics.reuseWrapped = null
+    result.metrics.reuseMoved = null
+  }
   result.metrics.reuseHitsIndexed ??= null
   result.metrics.reuseWrapped ??= null
   result.metrics.reuseMoved ??= null
@@ -95,12 +102,20 @@ async function rescoreOne(task: BenchTask | undefined, result: RunResult, stem: 
   return null
 }
 
+export interface RescoreOptions {
+  /**
+   * Clears and recomputes the index reuse (`reuseHitsIndexed`, `reuseWrapped`, `reuseMoved`) of every
+   * replayable result, after the metric's rules change; adds no held-out result and changes no other metric.
+   */
+  recomputeIndex?: boolean
+}
+
 /**
  * Adds the held-out test result and the index reuse to every result in a run directory that lacks
  * them, by replaying the saved patch on the pinned commit. Costs no tokens; results that have both
  * are skipped, so an interrupted rescore can be run again.
  */
-export async function rescoreRun(config: BenchConfig, runDir: string): Promise<RescoreSummary> {
+export async function rescoreRun(config: BenchConfig, runDir: string, options: RescoreOptions = {}): Promise<RescoreSummary> {
   const tasks = new Map((await loadTasks(config.tasksDir)).map((t) => [t.id, t]))
   const root = join(tmpdir(), 'pcb-ws')
   await mkdir(root, { recursive: true })
@@ -112,7 +127,7 @@ export async function rescoreRun(config: BenchConfig, runDir: string): Promise<R
     try {
       const result = JSON.parse(await readFile(`${stem}.json`, 'utf8')) as RunResult
       name = `${result.taskId}.${result.variant}`
-      const skipped = await rescoreOne(tasks.get(result.taskId), result, stem, runDir, root)
+      const skipped = await rescoreOne(tasks.get(result.taskId), result, stem, runDir, root, options)
       if (skipped === null) {
         summary.rescored.push(name)
         const { heldOutPassed, reuseHitsIndexed, reuseExpected } = result.metrics

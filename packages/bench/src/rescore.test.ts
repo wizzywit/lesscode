@@ -175,6 +175,32 @@ describe('rescoreRun', () => {
     expect((await readFile(log, 'utf8')).trim().split('\n')).toHaveLength(2)
   })
 
+  it('recomputes only the index reuse with recomputeIndex, keeping the held-out result and every other metric', async () => {
+    await writeTask('t22', { expectedReuse: REUSE, heldOutTest: 'sh check.sh' })
+    config.agent = { command: [process.execPath, FAKE, 'write-text', IMPORT] }
+    const dir = await runBench(config, { task: 't22' })
+    const stale = await read(dir, 't22.a.json')
+    expect(stale.metrics).toMatchObject({ reuseHitsIndexed: 1, heldOutPassed: true })
+    stale.metrics = { ...stale.metrics, reuseHitsIndexed: 0, reuseWrapped: 3, reuseMoved: 2, reuseHits: 7, heldOutPassed: false }
+    await writeFile(join(dir, 't22.a.json'), JSON.stringify(stale))
+    const heldOutLog = await readFile(join(dir, 't22.a.held-out-test.log'), 'utf8')
+
+    expect((await rescoreRun(config, dir)).skipped).toEqual(['t22.a: nothing to add'])
+    expect(await rescoreRun(config, dir, { recomputeIndex: true })).toEqual({ rescored: ['t22.a'], skipped: [], failed: [] })
+    const after = await read(dir, 't22.a.json')
+    expect(after.metrics).toEqual({ ...stale.metrics, reuseHitsIndexed: 1, reuseWrapped: 0, reuseMoved: 0 })
+    expect(after.tests).toEqual(stale.tests)
+    expect(await readFile(join(dir, 't22.a.held-out-test.log'), 'utf8')).toBe(heldOutLog)
+  })
+
+  it('leaves a failed agent alone with recomputeIndex', async () => {
+    const dir = await oldRun('t23', 'crash', 'sh check.sh')
+    await rescoreRun(config, dir)
+    const first = await readFile(join(dir, 't23.a.json'), 'utf8')
+    expect((await rescoreRun(config, dir, { recomputeIndex: true })).skipped).toEqual(['t23.a: nothing to add'])
+    expect(await readFile(join(dir, 't23.a.json'), 'utf8')).toBe(first)
+  })
+
   it('names a result whose task is not in the tasks folder', async () => {
     const dir = await oldRun('t20', 'edit', 'sh check.sh')
     await rm(join(base, 'tasks', 't20'), { recursive: true })

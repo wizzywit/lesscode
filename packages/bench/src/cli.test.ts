@@ -164,4 +164,22 @@ describe('bench report', () => {
     expect(out).toContain('r1: 0 rescored, 1 skipped, 0 failed')
     expect(out).toContain('skipped a.baseline: the diff was not captured: nothing to replay')
   })
+
+  it('recomputes the index reuse of results that have it with --recompute-index', async () => {
+    const dir = await runDir('r1', ['a'])
+    const stored = JSON.parse(await readFile(join(dir, 'a.baseline.json'), 'utf8')) as RunResult
+    stored.metrics.reuseHitsIndexed = 0
+    await writeFile(join(dir, 'a.baseline.json'), JSON.stringify(stored))
+    await mkdir(join(base, 'tasks', 'a'), { recursive: true })
+    await writeFile(
+      join(base, 'tasks', 'a', 'task.json'),
+      JSON.stringify({ id: 'a', repo: '/r', commit: '0123456789abcdef0123456789abcdef01234567', prompt: 'p', test: 't', expectedReuse: [] }),
+    )
+    await writeFile(
+      join(base, 'bench.config.json'),
+      JSON.stringify({ tasksDir: 'tasks', resultsDir: 'results', agent: { command: ['claude'] }, variants: [{ name: 'baseline' }] }),
+    )
+    expect(await cli('rescore', dir)).toContain('skipped a.baseline: nothing to add')
+    expect(await cli('rescore', dir, '--recompute-index')).toContain('skipped a.baseline: the diff was not captured: nothing to replay')
+  })
 })
