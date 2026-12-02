@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BenchConfig } from './config.ts'
 import { git, message } from './exec.ts'
-import { addWarning, agentFailed, harnessCommit, heldOutFilterMatches, type RunResult, runHeldOutTests, runSetup } from './run.ts'
+import { addFilterWarnings, agentFailed, harnessCommit, type RunResult, runHeldOutTests, runSetup } from './run.ts'
 import { type BenchTask, loadTasks } from './task.ts'
 import { overwriteHeldOut, prepareWorkspace } from './workspace.ts'
 
@@ -21,17 +21,6 @@ const NOT_REPLAYABLE = new Set(['workspace-failed', 'setup-failed', 'infra-error
 async function writeAtomically(file: string, text: string): Promise<void> {
   await writeFile(`${file}.tmp`, text)
   await rename(`${file}.tmp`, file)
-}
-
-/** Like the live run: a failed check is a warning, and a warning the result already has is not repeated. */
-async function addFilterWarnings(task: BenchTask, dir: string, result: RunResult): Promise<void> {
-  let warnings: string[]
-  try {
-    warnings = (await heldOutFilterMatches(task, dir)).map((path) => `held-out test filter also matches ${path}`)
-  } catch (err) {
-    warnings = [`held-out filter check failed: ${message(err)}`]
-  }
-  for (const warning of warnings) addWarning(result, warning)
 }
 
 /**

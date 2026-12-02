@@ -1102,6 +1102,15 @@ describe('open items', () => {
     expect(result.warnings).toContain('held-out test filter also matches tests/check.test.shx')
   })
 
+  it('keeps the run ok and warns when the held-out filter check fails', async () => {
+    await writeHeldOutTask('t34b', { 'check.sh': 'test -f agent-out.ts\n' }, { test: 'sh check.sh', heldOutTest: 'sh check.sh' })
+    config.agent = { command: [process.execPath, FAKE, 'edit-corrupt-index'] }
+    const result = await read(await runBench(config, { task: 't34b', variant: 'a' }), 't34b.a.json')
+    expect(result.status).toBe('ok')
+    expect(result.errors).toEqual([])
+    expect(result.warnings.some((w) => w.startsWith('held-out filter check failed: '))).toBe(true)
+  })
+
   it('does not warn about the filter when the agent adds nothing near the held-out file', async () => {
     await writeHeldOutTask('t35', { 'tests/check.sh': 'test -f agent-out.ts\n' }, { test: 'sh tests/check.sh', heldOutTest: 'sh tests/check.sh' })
     config.agent = { command: [process.execPath, FAKE, 'edit'] }

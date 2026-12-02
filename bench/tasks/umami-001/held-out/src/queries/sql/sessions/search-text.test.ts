@@ -79,21 +79,25 @@ function decodePattern(value: string, escapeChar: string) {
 }
 
 // A parameter that carries the raw text is accepted in two cases only:
-// - the SQL escapes it: the parameter goes through a replace(...) chain, and the SQL has replace
-//   calls for both '%' and '_', before it reaches like/ilike;
+// - the SQL escapes it: the parameter goes through a replace(...) chain with replace calls for '%',
+//   '_' and the escape character (the backslash, or the character an ESCAPE clause names), the
+//   chain sits between like/ilike '%' || and || '%', and no other like/ilike gets the raw parameter;
 // - the SQL compares it literally and case-insensitively: strpos(a, b) with lower()/upper() on a,
 //   or position(x in y) with lower()/upper() on y, the parameter folded with lower()/upper() or
 //   already lowercased before it was passed, and the parameter not inside a like/ilike.
 function comparesLiterally(sql: string, name: string, value: string, search: string) {
   const param = `\\{\\{\\s*${name}\\b`;
+  const escapeChar = sql.match(/\bescape\s+'(.)'/i)?.[1] ?? '\\';
   const escaped =
     new RegExp(`\\breplace\\s*\\(\\s*(?:replace\\s*\\(\\s*)*${param}`, 'i').test(sql) &&
     /\breplace\s*\([^;]*'%'/i.test(sql) &&
     /\breplace\s*\([^;]*'_'/i.test(sql) &&
-    // the escape character itself is escaped too: a replace of the backslash, or another ESCAPE char
-    (/\breplace\s*\([^;]*'\\'/i.test(sql) || /\bescape\s+'[^\\']'/i.test(sql)) &&
-    // and the text is matched anywhere in the value: '%' || ... || '%'
-    new RegExp(`\\bi?like\\s+'%'\\s*\\|\\|[\\s\\S]*${param}[\\s\\S]*\\|\\|\\s*'%'`, 'i').test(sql);
+    // the escape character itself is escaped too: the backslash, or the character an ESCAPE clause names
+    new RegExp(`\\breplace\\s*\\([^;]*,\\s*'${escapeChar.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'\\s*,`, 'i').test(sql) &&
+    // the text is matched anywhere in the value: '%' || ... || '%'
+    new RegExp(`\\bi?like\\s+'%'\\s*\\|\\|[\\s\\S]*${param}[\\s\\S]*\\|\\|\\s*'%'`, 'i').test(sql) &&
+    // and no other like/ilike gets the raw parameter
+    !new RegExp(`\\bi?like\\s+(?:(?:lower|upper)\\s*\\(\\s*)?${param}`, 'i').test(sql);
 
   if (escaped) {
     return true;

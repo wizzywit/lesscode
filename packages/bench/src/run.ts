@@ -236,6 +236,17 @@ export async function heldOutFilterMatches(task: BenchTask, dir: string): Promis
     .filter((path) => path && !task.heldOut!.includes(path) && held.some((h) => path.toLowerCase().includes(h)))
 }
 
+/** Warns about filter matches; a failed check is a warning too, so it never changes the run's status. */
+export async function addFilterWarnings(task: BenchTask, dir: string, result: RunResult): Promise<void> {
+  let warnings: string[]
+  try {
+    warnings = (await heldOutFilterMatches(task, dir)).map((path) => `held-out test filter also matches ${path}`)
+  } catch (err) {
+    warnings = [`held-out filter check failed: ${message(err)}`]
+  }
+  for (const warning of warnings) addWarning(result, warning)
+}
+
 /**
  * Runs the task's held-out test command, when it has one, and records whether the held-out tests
  * alone pass: the feature works, whatever the full test command says about the rest of the change.
@@ -474,9 +485,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
   if (heldOutCount && (agentWrote === undefined || result.heldOutApplied !== heldOutCount)) {
     errors.push('held-out files could not be written back: the final test run was skipped')
   } else {
-    for (const path of (await attempt(() => heldOutFilterMatches(task, dir))) ?? []) {
-      result.warnings.push(`held-out test filter also matches ${path}`)
-    }
+    await addFilterWarnings(task, dir, result)
     const final = await runTestsRetrying(task.test, dir)
     result.infraRetries += final.retries
     result.tests.final = final.records

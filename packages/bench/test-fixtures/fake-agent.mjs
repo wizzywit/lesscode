@@ -94,6 +94,9 @@ if (mode === 'json') {
   setTimeout(() => {}, 5000)
 } else if (mode === 'edit') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
+} else if (mode === 'edit-corrupt-index') {
+  writeFileSync('agent-out.ts', 'export const x = 1\n')
+  writeFileSync('.git/index', 'not an index')
 } else if (mode === 'edit-docs') {
   writeFileSync('agent-out.ts', 'export const x = 1\n')
   writeFileSync('NOTES.md', '# Notes\n\nwhy\n')
