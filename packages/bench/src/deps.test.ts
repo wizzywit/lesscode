@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { addedDependencies, missingFromRegistry, platformCovered, registryName, trustedScopes } from './deps.ts'
+import { addedDependencies, missingFromRegistry, registryName, trustedScopes } from './deps.ts'
 
 const run = promisify(execFile)
 const GIT = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false']
@@ -146,21 +146,6 @@ describe('addedDependencies', () => {
     const { dir, base } = await repo({ 'package.json': '{ nope' })
     await write(dir, 'package.json', manifest({ a: '1' }))
     expect(await addedDependencies(dir, base)).toEqual([])
-  })
-})
-
-describe('platformCovered', () => {
-  it('lists packages e18e replaces natively or with a micro utility', () => {
-    // left-pad: native.json (String.prototype.padStart); is-number: micro-utilities.json (simple snippet)
-    expect(platformCovered(['left-pad', 'is-number', 'react'])).toEqual(['left-pad', 'is-number'])
-  })
-
-  it('does not throw on prototype keys', () => {
-    expect(platformCovered(['constructor', 'toString'])).toEqual([])
-  })
-
-  it('does not count packages that only have a third-party replacement', () => {
-    expect(platformCovered(['lodash'])).toEqual([])
   })
 })
 

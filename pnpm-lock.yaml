@@ -127,12 +127,12 @@ importers:
       jscpd:
         specifier: 5.4.3
         version: 5.4.3
-      module-replacements:
-        specifier: 3.4.0
-        version: 3.4.0
 
   packages/core:
     dependencies:
+      module-replacements:
+        specifier: 3.4.0
+        version: 3.4.0
       picomatch:
         specifier: 4.0.7
         version: 4.0.7

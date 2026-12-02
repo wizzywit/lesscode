@@ -2,12 +2,12 @@ import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from '
 import { tmpdir } from 'node:os'
 import { basename, join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { countNumstat } from '@lesscode/core'
+import { countNumstat, platformCovered } from '@lesscode/core'
 import {
   type AgentConfig, type AgentEnvironment, type AgentRun, agentEnvironment, isAgentInfraError, NO_RESULT, runAgent,
 } from './agent.ts'
 import type { BenchConfig, Variant } from './config.ts'
-import { addedDependencies, changedScripts, missingFromRegistry, platformCovered, registryName, trustedScopes } from './deps.ts'
+import { addedDependencies, changedScripts, missingFromRegistry, registryName, trustedScopes } from './deps.ts'
 import { exec, failure, git, message, sh, succeeded } from './exec.ts'
 import { ignoredChanges, ignoredWarnings } from './ignored.ts'
 import {
