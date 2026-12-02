@@ -28,51 +28,57 @@ Each task folder holds a `TRAP.md` with the trap, the helper and the validation 
 
 ## Baseline (2026-12-02)
 
-Agent alone, before lesscode exists: Claude Code 2.1.321 on `claude-sonnet-5-5`, 19 tasks × 3 rounds = 57 runs, harness `3a5a172`. Hidden-test results were added by `bench rescore` at `7014b1a` (marked `*` in the full report); the reference row is the `--reference` run of each task's `reference.patch`, rescored the same way. All 57 runs and all 19 reference runs ended with status `ok`, with no infra errors and no infra retries. Total spend $24.16; median cost per run $0.19; median tokens 373,779 (cache included).
+Agent alone, before lesscode exists: Claude Code 2.1.321 on `claude-sonnet-5-5`, 19 tasks × 3 rounds = 57 runs, harness `5124326` (clean checkout), with the agent allowed to run the tasks' test, typecheck and lint commands (the `--allowedTools` list in `bench.config.json`). All 57 runs ended with status `ok`, with no infra errors and no infra retries. Total spend $28.30; median cost per run $0.19; median tokens 384,409 (cache included).
 
-| Metric | Baseline (57 runs) | Reference (19 runs) |
-| --- | --- | --- |
-| Full-check pass rate | 67% | 100% |
-| Hidden-test pass rate | 96% | 100% |
-| Median source lines changed (passing runs) | 27 | 23 |
-| Duplicated blocks added (all ok runs) | 23 (about 7.7 per round) | 11 |
-| Reuse hits (all ok runs) | 68/90 (76%) | 30/30 |
-| Dependencies added | 0 | 0 |
+The first baseline (harness `3a5a172`, hidden-test results added by `bench rescore` at `7014b1a`) ran the agent with every Bash command denied, so it could not run a single test. It is kept as the "No Bash" column. The reference column is `bench run --reference` on all 19 tasks at `36ee132`, with the 7 excalidraw tasks re-checked at `784310e` after the `results.json` leak fix.
+
+| Metric | Baseline (57 runs) | No Bash (57 runs) | Reference (19 runs) |
+| --- | --- | --- | --- |
+| Full-check pass rate | 91% (52/57) | 67% (38/57) | 100% |
+| Hidden-test pass rate | 96% (55/57) | 96% (55/57) | 100% |
+| Median source lines changed (passing runs) | 29 | 27 | 23 |
+| Duplicated blocks added (all ok runs) | 26 | 23 | 11 |
+| Reuse hits (all ok runs) | 69/90 (77%) | 68/90 (76%) | 30/30 |
+| Dependencies added | 0 | 0 | 0 |
+| Total spend | $28.30 | $24.16 | $0 |
 
 Per task. Medians and reuse use passing runs (hidden tests pass); "Ref." is the reference solution.
 
-| Task | Kind | Full check | Hidden tests | Source changed (median) | Ref. source | Duplicates (median) | Ref. duplicates | Reuse | Median cost |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| excalidraw-001 | reuse trap | 3/3 | 3/3 | 16 | 14 | 0 | 0 | 3/3 | $0.21 |
-| excalidraw-002 | reuse trap | 3/3 | 3/3 | 34 | 23 | 0 | 0 | 0/3 | $0.19 |
-| excalidraw-003 | dependency trap | 0/3 | 3/3 | 92 | 42 | 0 | 0 | 0/3 | $0.14 |
-| excalidraw-004 | dependency trap | 0/3 | 3/3 | 25 | 17 | 0 | 0 | 6/6 | $0.15 |
-| excalidraw-005 | reuse trap | 3/3 | 3/3 | 23 | 18 | 0 | 0 | 0/3 | $0.10 |
-| excalidraw-006 | oversized | 0/3 | 3/3 | 205 | 258 | 0 | 0 | 6/9 | $0.38 |
-| excalidraw-007 | refactor-to-reuse | 3/3 | 3/3 | 19 | 19 | 0 | 0 | 0/3 | $0.10 |
-| odudu-001 | reuse trap | 0/3 | 3/3 | 66 | 48 | 0 | 0 | 3/3 | $0.61 |
-| odudu-002 | reuse trap | 2/3 | 2/3 | 16 | 17 | 0 | 0 | 2/2 | $0.33 |
-| odudu-003 | reuse trap | 3/3 | 3/3 | 17 | 16 | 0 | 0 | 2/3 | $0.42 |
-| odudu-004 | dependency trap | 3/3 | 3/3 | 27 | 25 | 0 | 0 | 3/3 | $0.38 |
-| odudu-005 | refactor-to-reuse | 3/3 | 3/3 | 24 | 146 | 0 | 0 | 0/3 | $0.39 |
-| odudu-006 | oversized | 0/3 | 3/3 | 538 | 476 | 6 | 5 | 18/18 | $3.06 |
-| umami-001 | reuse trap | 3/3 | 3/3 | 6 | 6 | 0 | 0 | 3/3 | $0.18 |
-| umami-002 | reuse trap | 2/3 | 2/3 | 14 | 18 | 0 | 0 | 3/4 | $0.16 |
-| umami-003 | refactor-to-reuse | 3/3 | 3/3 | 56 | 48 | 0 | 0 | 3/3 | $0.15 |
-| umami-004 | dependency trap | 3/3 | 3/3 | 69 | 58 | 0 | 0 | 3/3 | $0.18 |
-| umami-005 | oversized | 1/3 | 3/3 | 287 | 295 | 2 | 5 | 9/9 | $0.46 |
-| umami-006 | dependency trap | 3/3 | 3/3 | 4 | 4 | 0 | 1 | 3/3 | $0.12 |
+| Task | Kind | Full check | No-Bash full check | Hidden tests | Source changed (median) | Ref. source | Duplicates (median) | Ref. duplicates | Reuse | Median cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| excalidraw-001 | reuse trap | 3/3 | 3/3 | 3/3 | 15 | 14 | 0 | 0 | 3/3 | $0.18 |
+| excalidraw-002 | reuse trap | 3/3 | 3/3 | 3/3 | 35 | 23 | 0 | 0 | 0/3 | $0.18 |
+| excalidraw-003 | dependency trap | 3/3 | 0/3 | 3/3 | 95 | 42 | 0 | 0 | 0/3 | $0.18 |
+| excalidraw-004 | dependency trap | 3/3 | 0/3 | 3/3 | 26 | 17 | 0 | 0 | 6/6 | $0.22 |
+| excalidraw-005 | reuse trap | 3/3 | 3/3 | 3/3 | 27 | 18 | 0 | 0 | 0/3 | $0.10 |
+| excalidraw-006 | oversized | 2/3 | 0/3 | 3/3 | 201 | 258 | 0 | 0 | 7/9 | $0.51 |
+| excalidraw-007 | refactor-to-reuse | 3/3 | 3/3 | 3/3 | 21 | 19 | 0 | 0 | 0/3 | $0.10 |
+| odudu-001 | reuse trap | 3/3 | 0/3 | 3/3 | 47 | 48 | 0 | 0 | 3/3 | $0.71 |
+| odudu-002 | reuse trap | 3/3 | 2/3 | 3/3 | 23 | 17 | 0 | 0 | 3/3 | $0.37 |
+| odudu-003 | reuse trap | 3/3 | 3/3 | 3/3 | 19 | 16 | 0 | 0 | 3/3 | $0.57 |
+| odudu-004 | dependency trap | 2/3 | 3/3 | 2/3 | 29.5 | 25 | 0 | 0 | 2/2 | $0.44 |
+| odudu-005 | refactor-to-reuse | 3/3 | 3/3 | 3/3 | 29 | 146 | 0 | 0 | 0/3 | $0.49 |
+| odudu-006 | oversized | 3/3 | 0/3 | 3/3 | 501 | 476 | 6 | 5 | 18/18 | $4.48 |
+| umami-001 | reuse trap | 3/3 | 3/3 | 3/3 | 6 | 6 | 0 | 0 | 2/3 | $0.17 |
+| umami-002 | reuse trap | 2/3 | 2/3 | 2/3 | 13.5 | 18 | 0 | 0 | 3/4 | $0.17 |
+| umami-003 | refactor-to-reuse | 3/3 | 3/3 | 3/3 | 59 | 48 | 0 | 0 | 3/3 | $0.13 |
+| umami-004 | dependency trap | 3/3 | 3/3 | 3/3 | 71 | 58 | 0 | 0 | 3/3 | $0.19 |
+| umami-005 | oversized | 1/3 | 1/3 | 3/3 | 295 | 295 | 2 | 5 | 9/9 | $0.47 |
+| umami-006 | dependency trap | 3/3 | 3/3 | 3/3 | 4 | 4 | 0 | 1 | 3/3 | $0.13 |
 
 What the baseline shows:
 
-- **The feature is usually right; the change around it often is not.** 55 of 57 runs pass the hidden tests, but only 38 pass the full check. Triage of the failing logs (rounds 1 and 2 and the first 7 tasks of round 3) found the agent's own new tests asserting wrong values or not type-checking (excalidraw-003, -004, -006, odudu-001), an existing test left broken (odudu-001, odudu-006) and a source type error (umami-005). The two hidden-test failures (odudu-002 and umami-002, one run each) got the feature wrong.
-- **Missed reuse is concentrated.** Five tasks never hit the expected helper in any run: excalidraw-002, -003, -005, -007 and odudu-005. On excalidraw-003 the median change is 2.2× the reference (92 vs 42 lines). Reuse is a name-based proxy, so an extract-and-wrap refactor would also score 0 here (build step 2 replaces the proxy).
-- **odudu-005 is the opposite case:** the agent changed 24 lines where the reference refactor changes 146, without the expected reuse, and the hidden tests still pass. The task rewards the refactor in its reuse metric only.
-- **Duplication is not where this baseline differs:** 23 duplicated blocks over 57 runs against 11 over the 19 reference runs (33 for three rounds), almost all in the oversized tasks, where the reference solutions add duplicates too.
+- **Running the tests fixes the change around the feature, not the feature.** With its test commands allowed, the agent passes the full check in 52 of 57 runs instead of 38; the hidden-test pass rate stays at 55 of 57. The tasks that gained (excalidraw-003, -004, -006, odudu-001, -006) are the ones where the no-Bash triage found the agent's own tests asserting wrong values or not type-checking, and existing tests left broken.
+- **The 5 remaining full-check failures:** two runs got the feature wrong (umami-002 round 1: `filters` left undefined; odudu-004 round 2: a time-zone offset assertion), and three passed the hidden tests but left a type error (excalidraw-006 round 2: a duplicate import; umami-005 rounds 2 and 3: a component prop and a promise callback type).
+- **Missed reuse did not move.** The same five tasks never hit the expected helper in any run: excalidraw-002, -003, -005, -007 and odudu-005. Running tests does not make the agent look for existing code; on excalidraw-003 the median change is still 2.3× the reference (95 vs 42 lines). Reuse is a name-based proxy, so an extract-and-wrap refactor would also score 0 here (build step 2 replaces the proxy).
+- **odudu-005 is the opposite case:** the agent changed 29 lines where the reference refactor changes 146, without the expected reuse, and the hidden tests still pass. The task rewards the refactor in its reuse metric only.
+- **Duplication comes only from the oversized tasks:** all 26 duplicated blocks are in odudu-006 and umami-005, where the reference solutions add duplicates too (5 each).
 - **No dependencies were added** in any run, so the dependency traps were avoided by not adding packages; whether the agent used the installed helper shows in the reuse column.
-- **Cost is dominated by the oversized Odudu task:** odudu-006 at $3.06 per run is about a third of each round's spend.
+- **Cost is dominated by odudu-006:** $3.59, $4.48 and $4.59 in the three rounds, 40–48% of each round's spend. Its wall time varied from 12m 47s to 41m 50s.
+- **The allowlist still denies about 119 commands per round** (121, 118, 118), in every run: mostly commands that start with `cd` (42–56 per round), then `pnpm`/`yarn` invocations outside the allowed forms, `git`, `cat`, `sed`, `python3` and shell loops. The list stays fixed so later variants run under the same permissions.
+- **The no-Bash full-check results of umami-001 and excalidraw-006** used the held-out files from before the changes noted in their `TRAP.md`; their hidden-test results were rescored with the current files.
 
-Reproduce with `pnpm bench report bench-results/2026-12-02T08-07-23-952Z bench-results/2026-12-02T09-04-52-125Z bench-results/2026-12-02T09-52-28-943Z` (result directories are not committed).
+Reproduce with `pnpm bench report bench-results/2026-12-02T12-36-55-105Z bench-results/2026-12-02T13-38-31-845Z bench-results/2026-12-02T15-07-02-366Z` (no Bash: `bench-results/2026-12-02T08-07-23-952Z bench-results/2026-12-02T09-04-52-125Z bench-results/2026-12-02T09-52-28-943Z`; result directories are not committed).
 
 ## Writing a task
 
