@@ -35,7 +35,7 @@ agent edits code
   └─ CI gate        size, duplication and dependency checks  (backstop for every agent and human)
 ```
 
-All three read the same symbol index of your repository, built with the TypeScript compiler API and updated incrementally. The full design, with the evidence behind it, is in [docs/design.md](docs/design.md).
+All three read the same symbol index of your repository, built with the TypeScript compiler API and updated incrementally. The MCP server is described in [packages/mcp/README.md](packages/mcp/README.md). The full design, with the evidence behind it, is in [docs/design.md](docs/design.md).
 
 ## Baseline: what agents do today
 
@@ -102,6 +102,7 @@ lesscode does not depend on any of them; they are test material only.
 ```text
 packages/
 ├── core/     size counter, e18e replacement lookup, symbol index (in progress)
+├── mcp/      MCP server: find_existing_code, check_npm_package
 └── bench/    benchmark harness: workspace, agent, metrics, rescore, report, CLI
 bench/tasks/  19 fail-to-pass tasks with held-out tests and reference solutions
 docs/         design and benchmark reference

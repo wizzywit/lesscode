@@ -8,7 +8,7 @@
   "scripts": {
     "test": "vitest run",
     "bench": "node packages/bench/src/cli.ts",
-    "typecheck": "tsc -p packages/core --noEmit && tsc -p packages/bench --noEmit"
+    "typecheck": "tsc -p packages/core --noEmit && tsc -p packages/bench --noEmit && tsc -p packages/mcp --noEmit"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
