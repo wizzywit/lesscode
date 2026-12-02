@@ -120,7 +120,7 @@ describe('recallTotals', () => {
     task: taskId, symbol: 's', kind: 'symbol' as const, from: 'f',
     prompt: { rank: p, top: [] }, keywords: { rank: k, top: [] },
   })
-  const entries = [e('a', 1, 1), e('b', 4, 12 as never), e('c', null, null), e('d', 'n/a', 'n/a'), e('b', 10, 2)]
+  const entries = [e('a', 1, 1), e('b', 4, 12), e('c', null, null), e('d', 'n/a', 'n/a'), e('b', 10, 2)]
 
   it('counts rank at or below k, skips n/a, and restricts to a task set', () => {
     const all = recallTotals(entries, null)

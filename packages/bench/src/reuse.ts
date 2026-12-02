@@ -24,6 +24,10 @@ export function packageOf(target: string): string | null {
 export const alternativeTargets = (index: SymbolIndex, alternatives: string[] = []): SymbolTarget[] =>
   alternatives.flatMap((a) => findExports(index, a))
 
+/** Whether a resolved target (a repo file or `npm:<package>`) is the package, or the file, an expected entry names. */
+export const isPackage = (target: string, from: string): boolean => packageOf(target) === from
+export const isModule = (target: string, from: string): boolean => target === from
+
 /**
  * Tells whether an index export or dependency export (`file` is `npm:<package>` for the latter) is the
  * helper an expected entry names, as the reuse metric identifies it: a symbol entry by the export
@@ -33,8 +37,8 @@ export const alternativeTargets = (index: SymbolIndex, alternatives: string[] = 
 export function reuseMatcher(index: SymbolIndex, entry: ExpectedReuse): ((hit: SymbolTarget) => boolean) | null {
   const { symbol, from, kind = 'symbol', alternatives } = entry
   if (kind === 'global') return null
-  if (kind === 'package') return (hit) => packageOf(hit.file) === from
-  if (kind === 'module') return (hit) => hit.file === from
+  if (kind === 'package') return (hit) => isPackage(hit.file, from)
+  if (kind === 'module') return (hit) => isModule(hit.file, from)
   const targets = [{ file: from, name: symbol }, ...alternativeTargets(index, alternatives)]
   const accepted = targets.flatMap((t) => exportersOf(index, t))
   return (hit) => accepted.some((t) => same(t, hit))
@@ -124,8 +128,8 @@ export function indexedReuse(
     record.memberUses.some((u) => u.endsWith(`.${member}`)) &&
     boundTo(index, { file: from, name: 'default' }, record).some((local) => record.memberUses.includes(`${local}.${member}`))
   const newlyUsed = (kind: ReuseKind, symbol: string, from: string): boolean => {
-    if (kind === 'package') return newlyIn((r) => importsWhere(r, (t) => packageOf(t) === from))
-    if (kind === 'module') return newlyIn((r) => importsWhere(r, (t) => t === from))
+    if (kind === 'package') return newlyIn((r) => importsWhere(r, (t) => isPackage(t, from)))
+    if (kind === 'module') return newlyIn((r) => importsWhere(r, (t) => isModule(t, from)))
     if (kind === 'global') return newlyIn((r) => r.globalUses.includes(`${from}.${symbol}`))
     return newlyReferenced({ file: from, name: symbol }, changed) || newlyIn(usesDefaultMember(from, symbol))
   }
