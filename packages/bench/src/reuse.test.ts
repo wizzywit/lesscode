@@ -190,6 +190,17 @@ describe('indexedReuse by kind', () => {
     expect(indexedReuse(base, unused, ['src/csv.ts'], csv, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
   })
 
+  it('does not count a type-only import of a package or module', async () => {
+    const csv = [{ symbol: '@/lib/csv', from: 'src/csv.ts', kind: 'module' as const }]
+    const withCsv = { ...BASE, ...NODE_MODULES, 'src/csv.ts': 'export type Row = string[]\nexport const protect = (r: Row) => r\n' }
+    const base = await indexOf(withCsv)
+    const final = await indexOf({
+      ...withCsv,
+      'src/app.ts': "import type { Row } from './csv'\nimport type { simplify } from 'points-on-curve'\nexport const run = (r: Row) => r\n",
+    })
+    expect(indexedReuse(base, final, ['src/app.ts'], [...csv, ...curve], '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
+  })
+
   it('counts a global entry when a changed file starts to use the global path', async () => {
     const collator = [{ symbol: 'Collator', from: 'Intl', kind: 'global' as const }]
     const base = await indexOf(BASE)
@@ -255,6 +266,12 @@ describe('indexedReuse of a new use in a file that already imports the helper', 
   it('does not count a file whose declarations use the helper as before', async () => {
     const base = await indexOf(USED)
     const final = await indexOf({ ...USED, 'src/app.ts': `${USED['src/app.ts']}export const two = 2\n` })
+    expect(indexedReuse(base, final, ['src/app.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
+  })
+
+  it('does not count a declaration renamed with the same use', async () => {
+    const base = await indexOf(USED)
+    const final = await indexOf({ ...USED, 'src/app.ts': "import { polygonArea } from './index'\nexport const start = () => polygonArea([])\n" })
     expect(indexedReuse(base, final, ['src/app.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
   })
 

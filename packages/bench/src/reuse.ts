@@ -86,7 +86,7 @@ export function indexedReuse(
   const importsWhere = (record: FileRecord, match: (target: string) => boolean): boolean =>
     record.imports.some((i) => {
       const target = record.resolved[i.specifier]
-      return !!target && match(target)
+      return !i.typeOnly && !!target && match(target)
     })
   // the local names a file's imports bind to `t`, also through re-exports of it
   const exporters = new Map<string, SymbolTarget[]>()
@@ -115,19 +115,18 @@ export function indexedReuse(
       ...record.exports.map((e): [string, string[]] => [e.localName ?? e.name, e.uses]),
       ...record.locals.map((l): [string, string[]] => [l.name, l.uses]),
     ])
-  // a changed file in which a declaration newly uses a local name that an import binds to `t`
+  // declarations of the file that use a local name an import binds to `t`
+  const usingDeclarations = (index: SymbolIndex, t: SymbolTarget, record: FileRecord): number => {
+    const locals = boundTo(index, t, record)
+    if (locals.length === 0) return 0
+    return [...declarations(record).values()].filter((uses) => uses.some((u) => locals.includes(u))).length
+  }
+  // a changed file in which more declarations use the helper than before; a renamed declaration is not a new use
   const newDeclarationUse = (t: SymbolTarget): boolean =>
     changed.some((f) => {
       const after = finalIndex.files[f]
       const before = baseIndex.files[f]
-      if (!after || !before) return false
-      const now = boundTo(finalIndex, t, after)
-      if (now.length === 0) return false
-      const was = boundTo(baseIndex, t, before)
-      const earlier = declarations(before)
-      return [...declarations(after)].some(
-        ([name, uses]) => uses.some((u) => now.includes(u)) && !(earlier.get(name) ?? []).some((u) => was.includes(u)),
-      )
+      return !!after && !!before && usingDeclarations(finalIndex, t, after) > usingDeclarations(baseIndex, t, before)
     })
 
   // the helper left `from` for an export of the same name and kind that one of its importers now imports
