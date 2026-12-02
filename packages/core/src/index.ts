@@ -1,3 +1,5 @@
 export * from './size/config.ts'
 export * from './size/count.ts'
 export * from './replacements.ts'
+export * from './symbols/types.ts'
+export * from './symbols/extract.ts'
