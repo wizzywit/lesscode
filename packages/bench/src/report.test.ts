@@ -33,6 +33,7 @@ function result(over: {
   testTimedOut?: boolean
   agentRan?: boolean
   agentVersion?: string | null
+  dirty?: boolean | null
 }): RunResult {
   const added = over.added ?? 10
   const deleted = over.deleted ?? 0
@@ -49,6 +50,7 @@ function result(over: {
     agentCommand: ['claude'],
     variantSetup: null,
     harnessCommit: null,
+    harnessDirty: over.dirty === undefined ? false : over.dirty,
     agent: {
       exitCode: over.exitCode === undefined ? 0 : over.exitCode,
       signal: over.signal ?? null,
@@ -128,7 +130,7 @@ describe('renderReport', () => {
   })
 
   it('marks a replayed held-out result with * and explains the mark', () => {
-    const replayed = { ...result({ task: 'a', passed: false, hidden: true }), rescore: { at: '2026-12-02T00:00:00.000Z', harnessCommit: null, replayed: true } }
+    const replayed = { ...result({ task: 'a', passed: false, hidden: true }), rescore: { at: '2026-12-02T00:00:00.000Z', harnessCommit: null, harnessDirty: false, replayed: true } }
     const md = renderReport([replayed, result({ task: 'b', passed: true, hidden: false })])
     expect(md).toMatch(/\| a \| baseline \| ok \| no \| yes\* \|/)
     expect(md).toMatch(/\| b \| baseline \| ok \| yes \| no \|/)
@@ -136,10 +138,29 @@ describe('renderReport', () => {
   })
 
   it('leaves a rescored value without a replay unmarked', () => {
-    const notReplayed = { ...result({ task: 'a', passed: false, hidden: false }), rescore: { at: '2026-12-02T00:00:00.000Z', harnessCommit: null, replayed: false } }
+    const notReplayed = { ...result({ task: 'a', passed: false, hidden: false }), rescore: { at: '2026-12-02T00:00:00.000Z', harnessCommit: null, harnessDirty: false, replayed: false } }
     const md = renderReport([notReplayed])
     expect(md).toMatch(/\| a \| baseline \| ok \| no \| no \|/)
     expect(md).not.toContain('`*`')
+  })
+
+  it('warns once per run directory that has results from a dirty harness checkout', () => {
+    const md = renderMultiRunReport([
+      { run: 'r1', results: [result({ task: 'a', dirty: true }), result({ task: 'b', dirty: true })] },
+      { run: 'r2', results: [result({ task: 'a', dirty: false }), result({ task: 'b', dirty: null })] },
+      { run: 'r3', results: [{ ...result({ task: 'a' }), rescore: { at: '2026-12-02T00:00:00.000Z', harnessCommit: null, harnessDirty: true, replayed: true } }] },
+    ])
+    expect(md.split('\n').filter((l) => l.includes('uncommitted'))).toEqual([
+      'Warning: uncommitted changes in the harness checkout in run r1: 2 of 2 results',
+      'Warning: uncommitted changes in the harness checkout in run r3: 1 of 1 results',
+    ])
+  })
+
+  it('warns about a dirty harness checkout in a single-run report and not for clean or unrecorded ones', () => {
+    expect(renderReport([result({ dirty: true }), result({ dirty: false })])).toContain(
+      'Warning: uncommitted changes in the harness checkout in this run: 1 of 2 results',
+    )
+    expect(renderReport([result({ dirty: false }), result({ dirty: null })])).not.toContain('uncommitted')
   })
 
   it('marks no result with * when none was replayed', () => {

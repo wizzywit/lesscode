@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BenchConfig } from './config.ts'
 import { git, message } from './exec.ts'
-import { addFilterWarnings, agentFailed, harnessCommit, type RunResult, runHeldOutTests, runSetup } from './run.ts'
+import { addFilterWarnings, agentFailed, harnessCommit, harnessDirty, type RunResult, runHeldOutTests, runSetup } from './run.ts'
 import { type BenchTask, loadTasks } from './task.ts'
 import { overwriteHeldOut, prepareWorkspace } from './workspace.ts'
 
@@ -61,7 +61,7 @@ async function rescoreOne(task: BenchTask | undefined, result: RunResult, stem: 
     result.infraRetries = infraRetries
     await rm(home, { recursive: true, force: true })
   }
-  result.rescore = { at: new Date().toISOString(), harnessCommit: await harnessCommit(), replayed }
+  result.rescore = { at: new Date().toISOString(), harnessCommit: await harnessCommit(), harnessDirty: await harnessDirty(), replayed }
   await writeAtomically(`${stem}.json`, JSON.stringify(result, null, 2) + '\n')
   return null
 }

@@ -221,6 +221,13 @@ function versionWarning(results: RunResult[], run?: string): string[] {
   return [`Warning: mixed agent versions in ${run === undefined ? 'this run' : `run ${run}`}: ${versions.join(', ')}`, '']
 }
 
+/** A warning when a run directory holds results from a harness checkout with uncommitted changes. */
+function dirtyWarning(results: RunResult[], run?: string): string[] {
+  const dirty = results.filter((r) => r.harnessDirty === true || r.rescore?.harnessDirty === true).length
+  if (!dirty) return []
+  return [`Warning: uncommitted changes in the harness checkout in ${run === undefined ? 'this run' : `run ${run}`}: ${dirty} of ${results.length} results`, '']
+}
+
 const REFERENCE_VERSION = 'reference'
 const isReference = (r: RunResult): boolean => r.agentVersion === REFERENCE_VERSION
 
@@ -263,7 +270,7 @@ function render(header: string[], rows: string[], results: RunResult[], warnings
 
 export function renderReport(results: RunResult[]): string {
   const note = results.length && results.every(isReference) ? [REFERENCE_NOTE, ''] : []
-  return render(RESULT_HEADER, results.map((r) => row(resultCells(r))), results, [...note, ...versionWarning(results)])
+  return render(RESULT_HEADER, results.map((r) => row(resultCells(r))), results, [...note, ...versionWarning(results), ...dirtyWarning(results)])
 }
 
 function acrossRuns(results: RunResult[]): string[] {
@@ -311,6 +318,6 @@ export function renderMultiRunReport(runs: { run: string; results: RunResult[] }
   }
   const rows = runs.flatMap(({ run, results }) => results.map((r) => row([run, ...resultCells(r)])))
   const note = all.length && all.every(isReference) ? [REFERENCE_NOTE, ''] : []
-  const warnings = [...note, ...runs.flatMap(({ run, results }) => versionWarning(results, run))]
+  const warnings = [...note, ...runs.flatMap(({ run, results }) => [...versionWarning(results, run), ...dirtyWarning(results, run)])]
   return render(['Run', ...RESULT_HEADER], rows, all, warnings, acrossRuns(all))
 }

@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addedDependencies, missingFromRegistry } from './deps.ts'
 import { countClones, runTests } from './metrics.ts'
-import { runBench, type BenchConfig, type RunResult } from './run.ts'
+import { harnessDirty, runBench, type BenchConfig, type RunResult } from './run.ts'
 import { captureDiff } from './workspace.ts'
 
 vi.mock('./metrics.ts', async (original) => {
@@ -439,6 +439,7 @@ describe('runBench', () => {
     expect(result.agentCommand).toEqual([process.execPath, FAKE, 'edit', '--model', 'test-model'])
     expect(result.variantSetup).toBe('true')
     expect(result.harnessCommit).toMatch(/^[0-9a-f]{40}$/)
+    expect(typeof result.harnessDirty).toBe('boolean')
   })
 
   it('records null model and variant setup when none is configured', async () => {
@@ -779,6 +780,35 @@ describe('runBench', () => {
     const result = await read(await runBench(config, { task: 't17', variant: 'a' }), 't17.a.json')
     expect(result.status).toBe('ok')
     expect(await readdir(root)).toEqual(['ws-kept'])
+  })
+
+  describe('harnessDirty', () => {
+    it('is false for a clean checkout and true once a tracked file changes or an untracked one appears', async () => {
+      const repo = join(base, 'repo')
+      expect(await harnessDirty(repo)).toBe(false)
+      await writeFile(join(repo, 'a.txt'), 'two\n')
+      expect(await harnessDirty(repo)).toBe(true)
+      await git(repo, 'checkout', '-q', '--', 'a.txt')
+      expect(await harnessDirty(repo)).toBe(false)
+      await writeFile(join(repo, 'new.txt'), 'x\n')
+      expect(await harnessDirty(repo)).toBe(true)
+    })
+
+    it('ignores bench-results and editor files', async () => {
+      const repo = join(base, 'repo')
+      await mkdir(join(repo, 'bench-results', 'r1'), { recursive: true })
+      await writeFile(join(repo, 'bench-results', 'r1', 'x.json'), '{}')
+      await writeFile(join(repo, '.DS_Store'), 'x')
+      await mkdir(join(repo, '.idea'))
+      await writeFile(join(repo, '.idea', 'a.xml'), 'x')
+      expect(await harnessDirty(repo)).toBe(false)
+    })
+
+    it('is null outside a git checkout', async () => {
+      const plain = join(base, 'plain')
+      await mkdir(plain)
+      expect(await harnessDirty(plain)).toBeNull()
+    })
   })
 
   describe('ignored files', () => {

@@ -83,7 +83,7 @@ describe('rescoreRun', () => {
     const after = await read(dir, 't1.a.json')
     expect(after.metrics.heldOutPassed).toBe(true)
     expect(after.tests.heldOut).toEqual([{ exitCode: 0, timedOut: false, durationMs: expect.any(Number), infra: false }])
-    expect(after.rescore).toEqual({ at: expect.any(String), harnessCommit: before.harnessCommit, replayed: true })
+    expect(after.rescore).toEqual({ at: expect.any(String), harnessCommit: before.harnessCommit, harnessDirty: expect.toSatisfy((v: unknown) => typeof v === 'boolean'), replayed: true })
     expect({ ...after.metrics, heldOutPassed: null }).toEqual(before.metrics)
     expect(await readFile(join(dir, 't1.a.held-out-test.log'), 'utf8')).toContain('replayed')
     expect(await readdir(join(base, 'ws', 'pcb-ws'))).toEqual([])

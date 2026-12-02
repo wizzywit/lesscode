@@ -55,6 +55,8 @@ export interface RunResult {
   variantSetup: string | null
   /** The parsimony commit the harness ran from, or null when it is not a git checkout. */
   harnessCommit: string | null
+  /** The checkout had uncommitted changes (bench-results/ and editor files aside), or null when it is not a git checkout. */
+  harnessDirty: boolean | null
   /** The agent was started; false when the run stopped before it. */
   agentRan: boolean
   agent: AgentRun
@@ -75,7 +77,7 @@ export interface RunResult {
   /** Errors from the harness itself: workspace, setup and measurement failures. */
   errors: string[]
   /** Set when the held-out result was added later by `bench rescore`; `replayed`: from a replay of the saved patch, not a failed agent. */
-  rescore?: { at: string; harnessCommit: string | null; replayed: boolean }
+  rescore?: { at: string; harnessCommit: string | null; harnessDirty: boolean | null; replayed: boolean }
 }
 
 const TEST_CACHES = ['node_modules/.vite/vitest', 'node_modules/.vitest', 'node_modules/.cache/jest', '.jest-cache']
@@ -285,10 +287,29 @@ async function agentVersion(command: string[]): Promise<string | null> {
   return succeeded(result) ? result.stdout.trim() || null : null
 }
 
+const HARNESS_DIR = fileURLToPath(new URL('.', import.meta.url))
+
 /** The commit of the parsimony checkout this harness runs from. */
-export async function harnessCommit(): Promise<string | null> {
+export async function harnessCommit(dir = HARNESS_DIR): Promise<string | null> {
   try {
-    return (await git(fileURLToPath(new URL('.', import.meta.url)), ['rev-parse', 'HEAD'])).trim() || null
+    return (await git(dir, ['rev-parse', 'HEAD'])).trim() || null
+  } catch {
+    return null
+  }
+}
+
+/** Paths that do not count as a change to the harness: the results folder and editor files. */
+const NOT_HARNESS = [':(top,exclude)bench-results', ':(top,exclude,glob)**/.idea/**', ':(top,exclude,glob)**/.DS_Store']
+
+/**
+ * Whether the parsimony checkout has uncommitted changes, untracked files included. Held-out files
+ * and harness code are read from disk, so a dirty checkout makes the commit id an incomplete
+ * record. Null when the folder is not a git checkout.
+ */
+export async function harnessDirty(dir = HARNESS_DIR): Promise<boolean | null> {
+  try {
+    const status = await git(dir, ['status', '--porcelain', '--', ':/', ...NOT_HARNESS])
+    return status.trim() !== ''
   } catch {
     return null
   }
@@ -338,6 +359,7 @@ interface RunContext {
   referenceTasksDir: string | null
   model: string | null
   harnessCommit: string | null
+  harnessDirty: boolean | null
   agentEnv: AgentEnvironment
   agentVersion: string | null
   runDir: string
@@ -363,6 +385,7 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     agentCommand: reference === null ? ctx.agent.command : ['git', 'apply', reference],
     variantSetup: variant.setup ?? null,
     harnessCommit: ctx.harnessCommit,
+    harnessDirty: ctx.harnessDirty,
     agentRan: false,
     agent: notRun,
     agentEnv: { stripped: ctx.agentEnv.stripped, anthropicApiKeyPresent: ctx.agentEnv.anthropicApiKeyPresent },
@@ -583,6 +606,7 @@ export async function runBench(config: BenchConfig, options: RunOptions = {}): P
     referenceTasksDir: reference ? config.tasksDir : null,
     model: reference ? null : config.model ?? null,
     harnessCommit: await harnessCommit(),
+    harnessDirty: await harnessDirty(),
     agentEnv: agentEnvironment(),
     agentVersion: reference ? 'reference' : await agentVersion(config.agent.command),
     runDir,
