@@ -6,6 +6,7 @@
     "command": [
       "claude", "-p", "--output-format", "json", "--permission-mode", "acceptEdits",
       "--disallowedTools", "WebFetch,WebSearch",
+      "--allowedTools", "Bash(yarn vitest:*),Bash(yarn test:*),Bash(yarn test:typecheck),Bash(yarn test:typecheck:*),Bash(yarn tsc:*),Bash(yarn lint:*),Bash(pnpm vitest:*),Bash(pnpm test:*),Bash(pnpm typecheck:*),Bash(pnpm lint:*),Bash(pnpm exec tsc:*),Bash(pnpm exec vitest:*),Bash(pnpm exec depcruise:*),Bash(pnpm exec eslint:*),Bash(pnpm --filter:*),Bash(npx tsc:*),Bash(npx vitest:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(ls:*),Bash(grep:*),Bash(rg:*),Bash(wc:*)",
       "--setting-sources", "project,local", "--strict-mcp-config", "--no-session-persistence"
     ]
   },

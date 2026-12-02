@@ -1,6 +1,6 @@
 import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, parse, relative, resolve, sep } from 'node:path'
+import { basename, join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { countNumstat } from '@parsimony/core'
 import {
@@ -289,6 +289,32 @@ async function agentVersion(command: string[]): Promise<string | null> {
 
 const HARNESS_DIR = fileURLToPath(new URL('.', import.meta.url))
 
+/** The top folder of the checkout this harness runs from, which holds the tasks' held-out and reference files. */
+export async function harnessRoot(dir = HARNESS_DIR): Promise<string> {
+  try {
+    return (await git(dir, ['rev-parse', '--show-toplevel'])).trim()
+  } catch {
+    return resolve(dir, '../../..')
+  }
+}
+
+/**
+ * For a `claude` agent, denies reading or editing the harness checkout, which holds every task's
+ * held-out tests and reference solution: the agent may run shell commands, so it must not be able
+ * to open them. Other agent commands are returned unchanged.
+ */
+export function agentCommandFor(command: string[], root: string): string[] {
+  if (basename(command[0] ?? '') !== 'claude') return command
+  const rules = `Read(/${root}/**),Edit(/${root}/**)`
+  const flag = command.findIndex((a) => a === '--disallowedTools' || a === '--disallowed-tools')
+  if (flag === -1 || flag + 1 >= command.length) return [...command, '--disallowedTools', rules]
+  return command.map((a, i) => (i === flag + 1 ? `${a},${rules}` : a))
+}
+
+/** Whether a patch names the harness checkout or a task's held-out or reference files. */
+const mentionsHarness = (patch: string, root: string): boolean =>
+  patch.includes(root) || /\bheld-out\/|\breference\.patch\b/.test(patch)
+
 /** The commit of the parsimony checkout this harness runs from. */
 export async function harnessCommit(dir = HARNESS_DIR): Promise<string | null> {
   try {
@@ -355,6 +381,8 @@ async function applyReference(patch: string, dir: string): Promise<AgentRun> {
 
 interface RunContext {
   agent: AgentConfig
+  /** The harness checkout; a patch that names it gets a warning. */
+  harnessRoot: string
   /** In reference mode, the folder that holds each task's `reference.patch`; null otherwise. */
   referenceTasksDir: string | null
   model: string | null
@@ -501,6 +529,9 @@ async function runOne(ctx: RunContext, task: BenchTask, variant: Variant): Promi
     metrics.netSourceLines = size.source.added - size.source.deleted
     metrics.reuseHits = reuseHits(diff.patch, task.expectedReuse)
     result.warnings.push(...diffWarnings(diff.patch))
+    if (mentionsHarness(diff.patch, ctx.harnessRoot)) {
+      result.warnings.push("the agent's patch mentions the harness checkout or a task's held-out or reference files")
+    }
     for (const path of (await attempt(() => changedScripts(dir, base))) ?? []) result.warnings.push(`changed scripts in ${path}`)
     Object.assign(metrics, await attempt(() => dependencyMetrics(dir, base)))
   }
@@ -600,9 +631,12 @@ export async function runBench(config: BenchConfig, options: RunOptions = {}): P
   await mkdir(runDir, { recursive: true })
   const workspaceRoot = join(tmpdir(), 'pcb-ws')
   await mkdir(workspaceRoot, { recursive: true })
-  const command = config.model ? [...config.agent.command, '--model', config.model] : config.agent.command
+  const root = await harnessRoot()
+  const configured = config.model ? [...config.agent.command, '--model', config.model] : config.agent.command
+  const command = agentCommandFor(configured, root)
   const ctx: RunContext = {
     agent: { command },
+    harnessRoot: root,
     referenceTasksDir: reference ? config.tasksDir : null,
     model: reference ? null : config.model ?? null,
     harnessCommit: await harnessCommit(),

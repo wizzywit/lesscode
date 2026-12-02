@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addedDependencies, missingFromRegistry } from './deps.ts'
 import { countClones, runTests } from './metrics.ts'
-import { harnessDirty, runBench, type BenchConfig, type RunResult } from './run.ts'
+import { agentCommandFor, harnessDirty, runBench, type BenchConfig, type RunResult } from './run.ts'
 import { captureDiff } from './workspace.ts'
 
 vi.mock('./metrics.ts', async (original) => {
@@ -428,6 +428,37 @@ describe('runBench', () => {
     expect(result.warnings).toContain('changed .git/config (restored before measuring)')
     expect(await readFile(join(result.workspace!, '.git', 'config'), 'utf8')).not.toContain('elsewhere')
     expect(result.metrics.size?.source.added).toBe(1)
+  })
+
+  describe('agentCommandFor', () => {
+    it('adds read and edit denies for the harness checkout to an existing --disallowedTools list', () => {
+      expect(agentCommandFor(['claude', '-p', '--disallowedTools', 'WebFetch,WebSearch', '--model', 'm'], '/h/repo')).toEqual([
+        'claude', '-p', '--disallowedTools', 'WebFetch,WebSearch,Read(//h/repo/**),Edit(//h/repo/**)', '--model', 'm',
+      ])
+    })
+
+    it('adds a --disallowedTools flag when there is none', () => {
+      expect(agentCommandFor(['/usr/local/bin/claude', '-p'], '/h/repo')).toEqual([
+        '/usr/local/bin/claude', '-p', '--disallowedTools', 'Read(//h/repo/**),Edit(//h/repo/**)',
+      ])
+    })
+
+    it('leaves a command that is not claude unchanged', () => {
+      expect(agentCommandFor(['node', 'agent.mjs'], '/h/repo')).toEqual(['node', 'agent.mjs'])
+    })
+  })
+
+  it('warns when the agent patch mentions the harness checkout or its task files', async () => {
+    const root = (await run('git', ['rev-parse', '--show-toplevel'], { cwd: dirname(FAKE) })).stdout.trim()
+    config.agent = { command: [process.execPath, FAKE, 'write-text', `// see ${root}/bench/tasks/x/held-out/a.test.ts`] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.warnings).toContain("the agent's patch mentions the harness checkout or a task's held-out or reference files")
+  })
+
+  it('does not warn about the harness checkout for an ordinary patch', async () => {
+    config.agent = { command: [process.execPath, FAKE, 'edit'] }
+    const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
+    expect(result.warnings.filter((w) => w.includes('harness checkout'))).toEqual([])
   })
 
   it('records the model, agent command, variant setup and harness commit', async () => {
