@@ -2,7 +2,7 @@ import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from '
 import { tmpdir } from 'node:os'
 import { basename, join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { countNumstat } from '@parsimony/core'
+import { countNumstat } from '@lesscode/core'
 import {
   type AgentConfig, type AgentEnvironment, type AgentRun, agentEnvironment, isAgentInfraError, NO_RESULT, runAgent,
 } from './agent.ts'
@@ -53,7 +53,7 @@ export interface RunResult {
   /** The agent command as run, without the prompt. */
   agentCommand: string[]
   variantSetup: string | null
-  /** The parsimony commit the harness ran from, or null when it is not a git checkout. */
+  /** The lesscode commit the harness ran from, or null when it is not a git checkout. */
   harnessCommit: string | null
   /** The checkout had uncommitted changes (bench-results/ and editor files aside), or null when it is not a git checkout. */
   harnessDirty: boolean | null
@@ -315,7 +315,7 @@ export function agentCommandFor(command: string[], root: string): string[] {
 const mentionsHarness = (patch: string, root: string): boolean =>
   patch.includes(root) || /\bheld-out\/|\breference\.patch\b/.test(patch)
 
-/** The commit of the parsimony checkout this harness runs from. */
+/** The commit of the lesscode checkout this harness runs from. */
 export async function harnessCommit(dir = HARNESS_DIR): Promise<string | null> {
   try {
     return (await git(dir, ['rev-parse', 'HEAD'])).trim() || null
@@ -328,7 +328,7 @@ export async function harnessCommit(dir = HARNESS_DIR): Promise<string | null> {
 const NOT_HARNESS = [':(top,exclude)bench-results', ':(top,exclude,glob)**/.idea/**', ':(top,exclude,glob)**/.DS_Store']
 
 /**
- * Whether the parsimony checkout has uncommitted changes, untracked files included. Held-out files
+ * Whether the lesscode checkout has uncommitted changes, untracked files included. Held-out files
  * and harness code are read from disk, so a dirty checkout makes the commit id an incomplete
  * record. Null when the folder is not a git checkout.
  */

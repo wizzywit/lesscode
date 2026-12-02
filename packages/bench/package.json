@@ -1,11 +1,11 @@
 {
-  "name": "@parsimony/bench",
+  "name": "@lesscode/bench",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
   "dependencies": {
-    "@parsimony/core": "workspace:*",
+    "@lesscode/core": "workspace:*",
     "jscpd": "5.4.3",
     "module-replacements": "3.4.0"
   }

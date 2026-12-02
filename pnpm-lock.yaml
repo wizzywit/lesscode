@@ -121,7 +121,7 @@ importers:
 
   packages/bench:
     dependencies:
-      '@parsimony/core':
+      '@lesscode/core':
         specifier: workspace:*
         version: link:../core
       jscpd:

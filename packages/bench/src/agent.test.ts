@@ -117,7 +117,7 @@ describe('runAgent', () => {
   })
 
   it('returns a record when the agent cannot start', async () => {
-    const run = await runAgent({ command: ['parsimony-no-such-binary'] }, 'do it', cwd, 10_000)
+    const run = await runAgent({ command: ['lesscode-no-such-binary'] }, 'do it', cwd, 10_000)
     expect(run.exitCode).toBeNull()
     expect(run.signal).toBeNull()
     expect(run.timedOut).toBe(false)

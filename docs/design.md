@@ -1,6 +1,6 @@
-# parsimony: design
+# lesscode: design
 
-Working name. Check npm and GitHub availability before the first public release.
+Formerly the working name "parsimony". "lesscode" is free on npm and GitHub (checked 2026-12-02).
 
 ## Problem
 
@@ -78,7 +78,7 @@ Each PR or MR description gets a generated **Reuse report**:
 
 ### 3. Less slop and current APIs
 
-- **Abstraction checks:** ESLint rules in `eslint-plugin-parsimony`. They flag single-use helpers, pass-through wrappers, options always set to one value, single-tiny-export files, and rethrow-only catch blocks. All rules are deterministic.
+- **Abstraction checks:** ESLint rules in `eslint-plugin-lesscode`. They flag single-use helpers, pass-through wrappers, options always set to one value, single-tiny-export files, and rethrow-only catch blocks. All rules are deterministic.
 - **Deprecated APIs:** run typescript-eslint `no-deprecated` after each edit and feed the results back to the agent.
 - **Current framework docs:** ensure the project's AGENTS.md points to bundled framework docs, for example `node_modules/next/dist/docs/` for Next.js 16.2 and later. Docs come from the framework itself, so the product does not build its own docs tool.
 
@@ -93,7 +93,7 @@ Search order before writing new code:
 3. Dependencies already installed.
 4. A new npm package, only if it replaces more than about 50 lines (configurable) or covers a hard-to-get-right domain (dates and time zones, parsing, validation schemas, cryptography, accessibility primitives, protocol clients).
 
-Vetting runs on every dependency an agent adds: `npm`/`pnpm`/`yarn add` through the shell, and edits to `dependencies` or `devDependencies` in `package.json`. Only newly added packages are vetted; auditing existing ones is a later `parsimony audit` command.
+Vetting runs on every dependency an agent adds: `npm`/`pnpm`/`yarn add` through the shell, and edits to `dependencies` or `devDependencies` in `package.json`. Only newly added packages are vetted; auditing existing ones is a later `lesscode audit` command.
 
 **Block**, with the reason and a suggested alternative, when the package:
 
@@ -121,9 +121,9 @@ Data sources, all free: npm registry (deprecation, last publish, maintainers, li
 
 - **Offline or source unavailable:** the hook warns "could not verify" and allows the change. The CI gate re-checks with network access and fails if it still cannot verify.
 - **Internal packages:** scopes and registries in `.npmrc`, plus configured trusted scopes, skip adoption checks but keep the license check.
-- **Release age:** `parsimony init` enables the package manager's minimum release age at 3 days (pnpm `minimumReleaseAge`, npm `min-release-age`, Yarn `npmMinimalAgeGate`) if it is not already set.
+- **Release age:** `lesscode init` enables the package manager's minimum release age at 3 days (pnpm `minimumReleaseAge`, npm `min-release-age`, Yarn `npmMinimalAgeGate`) if it is not already set.
 
-Suggestions: when a new exported symbol looks generic (utility, hook, parser) and the repo search finds no match, parsimony suggests up to 3 vetted packages as a warning. It never blocks on this.
+Suggestions: when a new exported symbol looks generic (utility, hook, parser) and the repo search finds no match, lesscode suggests up to 3 vetted packages as a warning. It never blocks on this.
 
 Each PR or MR gets a **Dependency report** next to the Reuse report: packages added, vetting results, and warnings.
 
@@ -160,7 +160,7 @@ If the targets are missed, consider moving the index to Rust.
 
 The benchmark is built first. It has 15 to 20 tasks across Odudu and one or two public React/Next.js repos. The public repos must be active and typed, with tests that run in under 5 minutes and real review history.
 
-Each task runs twice: agent alone, then agent with parsimony. Metrics:
+Each task runs twice: agent alone, then agent with lesscode. Metrics:
 
 - tests passing;
 - net lines changed;
@@ -190,6 +190,6 @@ Each step is measured against the benchmark.
 - Hosted service.
 - Team dashboards.
 - Own documentation tool.
-- Auditing already-installed dependencies (`parsimony audit` comes later).
+- Auditing already-installed dependencies (`lesscode audit` comes later).
 - Languages other than TypeScript.
 - Rust engine.

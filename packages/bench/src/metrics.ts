@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { classifyPath, DEFAULT_SIZE_CONFIG, type SizeCount } from '@parsimony/core'
+import { classifyPath, DEFAULT_SIZE_CONFIG, type SizeCount } from '@lesscode/core'
 import { exec, failure, inheritedEnv, sh, succeeded } from './exec.ts'
 import type { BenchTask } from './task.ts'
 

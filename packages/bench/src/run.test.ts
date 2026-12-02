@@ -217,17 +217,17 @@ describe('runBench', () => {
 
   it('runs each variant in its own neutral workspace', { timeout: 30_000 }, async () => {
     config.keepWorkspaces = true
-    config.variants = [{ name: 'with-parsimony' }, { name: 'b' }]
+    config.variants = [{ name: 'with-lesscode' }, { name: 'b' }]
     const dir = await runBench(config, { task: 't1' })
     expect((await readdir(dir)).sort()).toEqual([
       't1.b.base-test.log', 't1.b.final-test.log', 't1.b.json', 't1.b.patch',
-      't1.with-parsimony.base-test.log', 't1.with-parsimony.final-test.log', 't1.with-parsimony.json', 't1.with-parsimony.patch',
+      't1.with-lesscode.base-test.log', 't1.with-lesscode.final-test.log', 't1.with-lesscode.json', 't1.with-lesscode.patch',
     ])
     expect((await readdir(join(process.env.TMPDIR!, 'pcb-ws'))).length).toBe(2)
-    const { workspace } = await read(dir, 't1.with-parsimony.json')
+    const { workspace } = await read(dir, 't1.with-lesscode.json')
     expect(workspace).not.toBeNull()
     const path = relative(process.env.TMPDIR!, workspace!)
-    expect(path).not.toMatch(/parsimony|bench/)
+    expect(path).not.toMatch(/lesscode|bench/)
     expect(basename(workspace!)).toBe('repo')
     expect(basename(dirname(workspace!))).toMatch(/^ws-/)
   })

@@ -21,7 +21,7 @@ afterEach(() => {
 
 describe('exec', () => {
   it('reports a command that cannot start', async () => {
-    const result = await exec('parsimony-no-such-binary', [])
+    const result = await exec('lesscode-no-such-binary', [])
     expect(result.exitCode).toBeNull()
     expect(result.error).toContain('ENOENT')
   })

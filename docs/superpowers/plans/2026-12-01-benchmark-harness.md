@@ -9,7 +9,7 @@
 - A pnpm monorepo with two packages:
   - `packages/core` holds the size counter. The bench uses it now and the gate reuses it in build step 4, so it is written once.
   - `packages/bench` loads task files, prepares an isolated checkout per run, runs a configurable agent command, captures the diff against the base commit, computes metrics, and writes one JSON result per run plus a Markdown report.
-- Variants are named setups. Step 1 has only `baseline`, but the shape is ready for a `parsimony` variant.
+- Variants are named setups. Step 1 has only `baseline`, but the shape is ready for a `lesscode` variant.
 
 **Tech Stack:**
 
@@ -45,7 +45,7 @@
 
 **Files:**
 - Create: `package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `vitest.config.ts`, `LICENSE`, `.gitignore` (ignores `node_modules`, `bench-results/`)
-- Create: `packages/core/package.json` (name `@parsimony/core`), `packages/core/tsconfig.json`
+- Create: `packages/core/package.json` (name `@lesscode/core`), `packages/core/tsconfig.json`
 - Create: `packages/core/src/size/config.ts`, `packages/core/src/size/count.ts`, `packages/core/src/index.ts`
 - Test: `packages/core/src/size/count.test.ts`
 
@@ -138,7 +138,7 @@ git add -A && git commit -m "feat(core): size counter for diff numstat"
 ### Task 2: Task schema and loader
 
 **Files:**
-- Create: `packages/bench/package.json` (name `@parsimony/bench`, depends on `@parsimony/core: workspace:*`), `packages/bench/tsconfig.json`
+- Create: `packages/bench/package.json` (name `@lesscode/bench`, depends on `@lesscode/core: workspace:*`), `packages/bench/tsconfig.json`
 - Create: `packages/bench/src/task.ts`
 - Test: `packages/bench/src/task.test.ts`, fixtures in `packages/bench/test-fixtures/tasks/`
 
@@ -441,7 +441,7 @@ missingFromRegistry(names: string[], fetchFn?: typeof fetch): Promise<string[] |
 - A new manifest counts all of its entries. A manifest that existed at base but is unreadable or invalid JSON now counts nothing and does not throw.
 - Version bumps of existing names are not additions.
 
-Ruling: the "would fail vetting" count (`--vet`) is not computed in this task, because vetting is build step 4b and belongs in `@parsimony/core`. Writing a second vetter here would duplicate it. The baseline keeps every patch, so the count can be computed from saved patches once 4b lands.
+Ruling: the "would fail vetting" count (`--vet`) is not computed in this task, because vetting is build step 4b and belongs in `@lesscode/core`. Writing a second vetter here would duplicate it. The baseline keeps every patch, so the count can be computed from saved patches once 4b lands.
 
 - [ ] **Step 1: Write the failing tests**
   - `finds a dependency added to an existing manifest`: base has `{"dependencies":{"a":"1"}}`, the workspace adds `"b":"2"`. Expected: `[{name:'b', dev:false, manifest:'package.json'}]`.
