@@ -8,7 +8,7 @@ export interface BenchTask {
   prompt: string
   setup?: string
   test: string
-  expectedReuse: { symbol: string; from: string; alternatives?: string[] }[]
+  expectedReuse: ExpectedReuse[]
   timeoutMinutes: number
   /**
    * Repo-relative paths of tests the agent never sees. They are applied for the base test run
@@ -23,6 +23,24 @@ export interface BenchTask {
   /** The task's `held-out/` folder, which holds each heldOut file at its repo-relative path. Set with heldOut. */
   heldOutDir?: string
 }
+
+/**
+ * What an expected helper is. `symbol` (the default): an export named `symbol` of the file `from`.
+ * `package`: the npm package `from` itself. `module`: the repo file `from`, whatever it exports.
+ * `global`: the platform API `from.symbol`, such as `Intl.Collator`, which nothing exports.
+ */
+export const REUSE_KINDS = ['symbol', 'package', 'module', 'global'] as const
+export type ReuseKind = (typeof REUSE_KINDS)[number]
+
+export interface ExpectedReuse {
+  symbol: string
+  from: string
+  kind?: ReuseKind
+  alternatives?: string[]
+}
+
+const PACKAGE_NAME = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/
+const GLOBAL_NAME = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/
 
 export const HELD_OUT_FOLDER = 'held-out'
 
@@ -52,17 +70,25 @@ function parseTask(folder: string, raw: unknown): BenchTask {
 
   const reuse = obj.expectedReuse
   if (!Array.isArray(reuse)) fail(folder, 'expectedReuse', 'must be an array')
-  const expectedReuse = reuse.map((entry: unknown, i) => {
+  const expectedReuse = reuse.map((entry: unknown, i): ExpectedReuse => {
     const e = entry as Record<string, unknown> | null
     if (typeof e?.symbol !== 'string' || typeof e.from !== 'string') {
       fail(folder, 'expectedReuse', `entry ${i} must have string "symbol" and "from"`)
     }
+    const out: ExpectedReuse = { symbol: e.symbol, from: e.from }
+    if (e.kind !== undefined) {
+      if (!REUSE_KINDS.includes(e.kind as ReuseKind)) fail(folder, 'expectedReuse', `entry ${i} "kind" must be one of ${REUSE_KINDS.join(', ')}`)
+      out.kind = e.kind as ReuseKind
+      if (out.kind === 'package' && !PACKAGE_NAME.test(e.from)) fail(folder, 'expectedReuse', `entry ${i} "from" must be a package name`)
+      if (out.kind === 'global' && !GLOBAL_NAME.test(e.from)) fail(folder, 'expectedReuse', `entry ${i} "from" must be a global name such as Intl`)
+    }
     const alternatives = e.alternatives
-    if (alternatives === undefined) return { symbol: e.symbol, from: e.from }
+    if (alternatives === undefined) return out
     if (!Array.isArray(alternatives) || !alternatives.every((a) => typeof a === 'string' && a !== '')) {
       fail(folder, 'expectedReuse', `entry ${i} "alternatives" must be an array of non-empty strings`)
     }
-    return { symbol: e.symbol, from: e.from, alternatives: alternatives as string[] }
+    out.alternatives = alternatives as string[]
+    return out
   })
 
   const timeout = obj.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES

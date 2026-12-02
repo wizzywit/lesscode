@@ -106,6 +106,27 @@ describe('loadTasks', () => {
     },
   )
 
+  it('accepts a kind on an expectedReuse entry', async () => {
+    const reuse = [
+      { symbol: 'points-on-curve', from: 'points-on-curve', kind: 'package' },
+      { symbol: '@scoped/x', from: '@scoped/x', kind: 'package' },
+      { symbol: '@/lib/csv', from: 'src/lib/csv.ts', kind: 'module' },
+      { symbol: 'Collator', from: 'Intl', kind: 'global', alternatives: ['localeCompare'] },
+      { symbol: 'a', from: 'x.ts', kind: 'symbol' },
+    ]
+    const dir = await withTask('one', { ...valid, id: 'one', expectedReuse: reuse })
+    expect((await loadTasks(dir))[0]?.expectedReuse).toEqual(reuse)
+  })
+
+  it.each([
+    [{ symbol: 'a', from: 'x.ts', kind: 'file' }, /kind/],
+    [{ symbol: 'a', from: 'node_modules/qrcode (dependency)', kind: 'package' }, /package name/],
+    [{ symbol: 'Collator', from: 'Intl (platform API)', kind: 'global' }, /global name/],
+  ])('rejects the expectedReuse entry %j', async (entry, problem) => {
+    const dir = await withTask('one', { ...valid, id: 'one', expectedReuse: [entry] })
+    await expect(loadTasks(dir)).rejects.toThrow(problem)
+  })
+
   it('rejects a malformed expectedReuse entry', async () => {
     const dir = await withTask('one', { ...valid, id: 'one', expectedReuse: [{ symbol: 'x' }] })
     await expect(loadTasks(dir)).rejects.toThrow(/one.*expectedReuse/)
