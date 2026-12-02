@@ -142,7 +142,7 @@ describe('rescoreRun', () => {
     expect(await rescoreRun(config, dir)).toEqual({ rescored: ['t16.a'], skipped: [], failed: [] })
     const after = await read(dir, 't16.a.json')
     expect(after.metrics).toMatchObject({ reuseHits: 1, reuseHitsIndexed: 1, reuseWrapped: 0, reuseMoved: 0, heldOutPassed: null })
-    expect(after.rescore?.replayed).toBe(true)
+    expect(after.rescore?.replayed).toBe(false)
     expect(await readdir(join(base, 'ws', 'pcb-ws'))).toEqual([])
   })
 
@@ -190,7 +190,16 @@ describe('rescoreRun', () => {
     const after = await read(dir, 't22.a.json')
     expect(after.metrics).toEqual({ ...stale.metrics, reuseHitsIndexed: 1, reuseWrapped: 0, reuseMoved: 0 })
     expect(after.tests).toEqual(stale.tests)
+    expect(after.rescore?.replayed).toBe(false)
     expect(await readFile(join(dir, 't22.a.held-out-test.log'), 'utf8')).toBe(heldOutLog)
+  })
+
+  it('keeps an earlier held-out replay marked when recomputeIndex replays only the index', async () => {
+    const dir = await oldRun('t24', 'write-text', 'sh check.sh', { expectedReuse: REUSE })
+    await rescoreRun(config, dir)
+    expect((await read(dir, 't24.a.json')).rescore?.replayed).toBe(true)
+    await rescoreRun(config, dir, { recomputeIndex: true })
+    expect((await read(dir, 't24.a.json')).rescore?.replayed).toBe(true)
   })
 
   it('leaves a failed agent alone with recomputeIndex', async () => {

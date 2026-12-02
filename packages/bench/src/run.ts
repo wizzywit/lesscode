@@ -77,7 +77,7 @@ export interface RunResult {
   warnings: string[]
   /** Errors from the harness itself: workspace, setup and measurement failures. */
   errors: string[]
-  /** Set when the held-out result was added later by `bench rescore`; `replayed`: from a replay of the saved patch, not a failed agent. */
+  /** Set by `bench rescore`; `replayed`: a held-out result was computed from a replay of the saved patch (in this or an earlier rescore), not from a failed agent or an index-only replay. */
   rescore?: { at: string; harnessCommit: string | null; harnessDirty: boolean | null; replayed: boolean }
 }
 

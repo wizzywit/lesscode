@@ -52,7 +52,8 @@ async function rescoreOne(
   if (!needHeldOut && !needIndex) return 'nothing to add'
   if (result.agentRan === false || NOT_REPLAYABLE.has(result.status)) return `status ${result.status}: nothing to replay`
 
-  let replayed = false
+  // marks a held-out result computed from the saved patch, in this rescore or an earlier one
+  const replayed = result.rescore?.replayed === true || (needHeldOut && !failedAgent)
   if (options.recomputeIndex) {
     result.metrics.reuseHitsIndexed = null
     result.metrics.reuseWrapped = null
@@ -64,7 +65,6 @@ async function rescoreOne(
   if (failedAgent) {
     result.metrics.heldOutPassed = false
   } else {
-    replayed = true
     if (result.metrics.size === null) return 'the diff was not captured: nothing to replay'
     const patch = await readFile(`${stem}.patch`, 'utf8')
     const { dir, home } = await prepareWorkspace(task, root)
