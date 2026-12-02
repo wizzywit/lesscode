@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultCacheFile, updateIndex } from './build.ts'
 import { extractFile } from './extract.ts'
+import { createResolver } from './resolve.ts'
 
 let root = ''
 
@@ -24,6 +25,19 @@ const put = (path: string, text: string) => {
 const counting = () => {
   const calls: string[] = []
   return { calls, extract: (p: string, t: string) => (calls.push(p), extractFile(p, t)) }
+}
+
+const resolving = () => {
+  const calls: string[] = []
+  const entries: string[] = []
+  const resolver = (dir: string) => {
+    const inner = createResolver(dir)
+    return {
+      resolve: (from: string, spec: string) => (calls.push(from), inner.resolve(from, spec)),
+      entry: (from: string, spec: string) => (entries.push(spec), inner.entry(from, spec)),
+    }
+  }
+  return { calls, entries, resolver }
 }
 
 const A = "import { b } from './b'\nexport const a = b\n"
@@ -150,6 +164,56 @@ describe('updateIndex files', () => {
   })
 })
 
+describe('updateIndex resolution reuse', () => {
+  it('keeps the resolutions of unchanged files when no path, manifest or tsconfig changed', async () => {
+    await updateIndex(root, { dependencies: false })
+    put('src/b.ts', 'export const b = 2\n')
+    const r = resolving()
+    const index = await updateIndex(root, { dependencies: false, resolver: r.resolver })
+    expect(r.calls).toEqual([])
+    expect(index.files['src/a.ts']?.resolved['./b']).toBe('src/b.ts')
+  })
+
+  it('resolves a changed file again', async () => {
+    await updateIndex(root, { dependencies: false })
+    put('src/a.ts', "import { b } from './b'\nimport { c } from './c'\nexport const a = b + c\n")
+    put('src/c.ts', 'export const c = 1\n')
+    const index = await updateIndex(root, { dependencies: false })
+    expect(index.files['src/a.ts']?.resolved['./c']).toBe('src/c.ts')
+  })
+
+  it('resolves unchanged files again when a file appears', async () => {
+    put('src/a.ts', "import { c } from './c'\nexport const a = c\n")
+    expect((await updateIndex(root, { dependencies: false })).files['src/a.ts']?.resolved['./c']).toBeNull()
+    put('src/c.ts', 'export const c = 1\n')
+    const index = await updateIndex(root, { dependencies: false })
+    expect(index.files['src/a.ts']?.resolved['./c']).toBe('src/c.ts')
+  })
+
+  it('resolves unchanged files again when a tsconfig changes', async () => {
+    put('lib/b.ts', 'export const b = 3\n')
+    put('tsconfig.json', JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['lib/*'] } } }))
+    put('src/a.ts', "import { b } from '@/b'\nexport const a = b\n")
+    expect((await updateIndex(root, { dependencies: false })).files['src/a.ts']?.resolved['@/b']).toBe('lib/b.ts')
+    put('tsconfig.json', JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['src/*'] } } }))
+    const index = await updateIndex(root, { dependencies: false })
+    expect(index.files['src/a.ts']?.resolved['@/b']).toBe('src/b.ts')
+  })
+
+  it('resolves unchanged files again when a package manifest changes', async () => {
+    put('node_modules/dep/package.json', JSON.stringify({ name: 'dep', version: '1.0.0', exports: { './x': './one.js' } }))
+    put('node_modules/dep/one.js', 'export const one = 1\n')
+    put('node_modules/dep/two.js', 'export const two = 2\n')
+    put('package.json', JSON.stringify({ name: 'fixture', dependencies: { dep: '1.0.0' } }))
+    put('src/a.ts', "import { one } from 'dep/x'\nexport const a = one\n")
+    expect((await updateIndex(root, { dependencies: false })).files['src/a.ts']?.resolved['dep/x']).toBe('npm:dep')
+    put('node_modules/dep/package.json', JSON.stringify({ name: 'dep', version: '2.0.0', exports: { './y': './two.js' } }))
+    put('package.json', JSON.stringify({ name: 'fixture', dependencies: { dep: '2.0.0' } }))
+    const index = await updateIndex(root, { dependencies: false })
+    expect(index.files['src/a.ts']?.resolved['dep/x']).toBeNull()
+  })
+})
+
 describe('updateIndex dependencies', () => {
   beforeEach(() => {
     put('node_modules/points-on-curve/package.json', JSON.stringify({ name: 'points-on-curve', version: '1.0.0', types: 'index.d.ts' }))
@@ -160,6 +224,9 @@ describe('updateIndex dependencies', () => {
     )
     put('src/a.ts', `import { simplify } from 'points-on-curve'\n${A}export const s = simplify\n`)
   })
+
+  const names = (index: Awaited<ReturnType<typeof updateIndex>>, pkg: string) =>
+    (index.dependencies[pkg]?.exports ?? []).map((e) => e.name).sort()
 
   it('extracts dependency exports through relative re-exports and caches them', async () => {
     const first = await updateIndex(root)
@@ -172,6 +239,23 @@ describe('updateIndex dependencies', () => {
     expect(c.calls).toEqual([])
   })
 
+  it('keeps the dependency entries when no path, manifest or tsconfig changed and no import changed', async () => {
+    await updateIndex(root)
+    put('src/b.ts', 'export const b = 2\n')
+    const r = resolving()
+    const index = await updateIndex(root, { resolver: r.resolver })
+    expect(r.entries).toEqual([])
+    expect(names(index, 'points-on-curve')).toEqual(['simplify'])
+  })
+
+  it('indexes a package that a changed file starts to import', async () => {
+    put('node_modules/sub/package.json', JSON.stringify({ name: 'sub', version: '2.0.0', exports: { './x': { types: './x.d.ts' } } }))
+    put('node_modules/sub/x.d.ts', 'export declare const fromSub: number;\n')
+    await updateIndex(root)
+    put('src/b.ts', "import { fromSub } from 'sub/x'\nexport const b = fromSub\n")
+    expect(names(await updateIndex(root), 'sub')).toEqual(['fromSub'])
+  })
+
   it('re-reads a dependency when its version changes', async () => {
     await updateIndex(root)
     put('node_modules/points-on-curve/package.json', JSON.stringify({ name: 'points-on-curve', version: '1.1.0', types: 'index.d.ts' }))
@@ -180,9 +264,6 @@ describe('updateIndex dependencies', () => {
     expect(index.dependencies['points-on-curve']?.version).toBe('1.1.0')
     expect(c.calls.some((p) => p.includes('node_modules'))).toBe(true)
   })
-
-  const names = (index: Awaited<ReturnType<typeof updateIndex>>, pkg: string) =>
-    (index.dependencies[pkg]?.exports ?? []).map((e) => e.name).sort()
 
   it('emits a namespace symbol for export * as ns inside a dependency', async () => {
     put('node_modules/points-on-curve/index.d.ts', "export * as geo from './geo'\n")

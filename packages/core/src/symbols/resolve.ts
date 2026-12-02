@@ -5,6 +5,15 @@ import ts from 'typescript'
 
 export interface Resolver {
   resolve(fromFile: string, specifier: string): string | null
+  /** Absolute path of the file a package specifier loads, resolved the way a bundler would, or null. */
+  entry(fromFile: string, specifier: string): string | null
+}
+
+/** Options for reading an installed package: entry files and the re-exports between its files. */
+export const DEPENDENCY_OPTIONS: ts.CompilerOptions = {
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  allowJs: true,
+  preserveSymlinks: true,
 }
 
 interface Config {
@@ -106,6 +115,9 @@ export function createResolver(root: string): Resolver {
       const name = packageName(real)
       if (!name || (builtins.has(specifier) && name !== specifier)) return null
       return `npm:${name}`
+    },
+    entry(fromFile, specifier) {
+      return ts.resolveModuleName(specifier, join(root, fromFile), DEPENDENCY_OPTIONS, ts.sys).resolvedModule?.resolvedFileName ?? null
     },
   }
 }

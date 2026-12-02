@@ -5,7 +5,7 @@ import ts from 'typescript'
 import { classifyPath } from '../size/count.ts'
 import { extractFile } from './extract.ts'
 import { gitOutput } from './git.ts'
-import { createResolver } from './resolve.ts'
+import { createResolver, DEPENDENCY_OPTIONS } from './resolve.ts'
 import type { ExportedSymbol, FileRecord } from './types.ts'
 
 export interface DependencyExports {
@@ -21,12 +21,17 @@ export interface SymbolIndex {
   root: string
   files: Record<string, FileRecord>
   dependencies: Record<string, DependencyExports>
+  /** Fingerprint of what module resolution reads besides source files; unchanged files keep their resolutions while it holds. */
+  resolutionKey?: string
+  /** The resolution key plus every package import and the folder it comes from; while it holds, the dependency entries are kept. */
+  dependencyKey?: string
 }
 
 export interface UpdateOptions {
   cacheFile?: string
   dependencies?: boolean
   extract?: typeof extractFile
+  resolver?: typeof createResolver
 }
 
 const MAX_BYTES = 1024 * 1024
@@ -47,14 +52,33 @@ const listFiles = async (root: string): Promise<string[]> => {
     gitOutput(root, ['ls-files', '-z', '--deleted']),
   ])
   const gone = new Set(deleted.split('\0').filter(Boolean))
-  return [...new Set(all.split('\0').filter(Boolean))].filter((p) => !gone.has(p) && isIndexable(p)).sort()
+  return [...new Set(all.split('\0').filter(Boolean))].filter((p) => !gone.has(p)).sort()
+}
+
+/** Manifests, lockfiles and JSON configs (tsconfig and what it extends): resolution depends on their content. */
+const RESOLUTION_INPUT = /(?:\.json|(?:^|\/)(?:pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?))$/
+
+const resolutionKeyOf = async (root: string, paths: string[]): Promise<string> => {
+  const hash = createHash('sha256')
+  for (const path of paths) {
+    hash.update(`${path}\0`)
+    if (!RESOLUTION_INPUT.test(path)) continue
+    try {
+      hash.update(await readFile(join(root, path)))
+    } catch {
+      hash.update('unreadable')
+    }
+    hash.update('\0')
+  }
+  return hash.digest('hex')
 }
 
 const loadCache = async (cacheFile: string, root: string): Promise<SymbolIndex | null> => {
   try {
     const parsed = JSON.parse(await readFile(cacheFile, 'utf8')) as Partial<SymbolIndex> | null
     if (parsed?.version !== 1 || parsed.root !== root || !parsed.files || typeof parsed.files !== 'object') return null
-    return { version: 1, root, files: parsed.files, dependencies: parsed.dependencies ?? {} }
+    const { resolutionKey, dependencyKey } = parsed
+    return { version: 1, root, files: parsed.files, dependencies: parsed.dependencies ?? {}, resolutionKey, dependencyKey }
   } catch {
     return null
   }
@@ -70,12 +94,6 @@ const writeAtomic = async (file: string, text: string): Promise<void> => {
     await rm(tmp, { force: true })
     throw error
   }
-}
-
-const depOptions: ts.CompilerOptions = {
-  moduleResolution: ts.ModuleResolutionKind.Bundler,
-  allowJs: true,
-  preserveSymlinks: true,
 }
 
 const readPackageVersion = async (packageDir: string): Promise<string> => {
@@ -136,7 +154,7 @@ async function extractDependency(entries: string[], extract: typeof extractFile)
     if (depth < MAX_DEPTH) {
       for (const re of record.reExports) {
         if (!re.specifier.startsWith('.')) continue
-        const target = ts.resolveModuleName(re.specifier, file, depOptions, ts.sys).resolvedModule?.resolvedFileName
+        const target = ts.resolveModuleName(re.specifier, file, DEPENDENCY_OPTIONS, ts.sys).resolvedModule?.resolvedFileName
         if (!target) continue
         const inner = await walk(target, depth + 1)
         if (re.names === '*') {
@@ -176,14 +194,35 @@ const validRecord = (r: unknown): r is FileRecord => {
   )
 }
 
+interface InstalledCopy {
+  name: string
+  dir: string
+  entries: Set<string>
+}
+
+/** The installed copies a cached index found, or null when a cached record is malformed. */
+const keptCopies = (root: string, deps: Record<string, DependencyExports>): Map<string, InstalledCopy> | null => {
+  const copies = new Map<string, InstalledCopy>()
+  for (const dep of Object.values(deps)) {
+    if (typeof dep?.package !== 'string' || typeof dep.dir !== 'string' || !Array.isArray(dep.entries)) return null
+    const dir = join(root, dep.dir)
+    copies.set(dir, { name: dep.package, dir, entries: new Set(dep.entries.map((e) => join(root, e))) })
+  }
+  return copies
+}
+
 export async function updateIndex(root: string, options: UpdateOptions = {}): Promise<SymbolIndex> {
   const extract = options.extract ?? extractFile
   const cacheFile = options.cacheFile ?? (await defaultCacheFile(root))
   const cached = await loadCache(cacheFile, root)
   const previous = cached?.files ?? {}
 
+  const listed = await listFiles(root)
+  const resolutionKey = await resolutionKeyOf(root, listed)
+  const reuseResolutions = cached?.resolutionKey === resolutionKey
+
   const files: Record<string, FileRecord> = {}
-  for (const path of await listFiles(root)) {
+  for (const path of listed.filter(isIndexable)) {
     let buf: Buffer
     try {
       if ((await stat(join(root, path))).size > MAX_BYTES) continue
@@ -201,12 +240,13 @@ export async function updateIndex(root: string, options: UpdateOptions = {}): Pr
     files[path] = { path, hash, resolved: {}, ...extracted }
   }
 
-  const resolver = createResolver(root)
+  const resolver = (options.resolver ?? createResolver)(root)
   const groups = new Map<string, { name: string; importer: string; specs: Set<string> }>()
   for (const file of Object.values(files)) {
+    const known = reuseResolutions && previous[file.path] === file ? file.resolved : {}
     const resolved: Record<string, string | null> = {}
     for (const spec of new Set([...file.imports.map((i) => i.specifier), ...file.reExports.map((r) => r.specifier)])) {
-      const target = resolver.resolve(file.path, spec)
+      const target = Object.hasOwn(known, spec) ? known[spec] : resolver.resolve(file.path, spec)
       resolved[spec] = target
       if (!target?.startsWith('npm:')) continue
       const name = target.slice(4)
@@ -219,17 +259,23 @@ export async function updateIndex(root: string, options: UpdateOptions = {}): Pr
   }
 
   const dependencies: Record<string, DependencyExports> = {}
+  let dependencyKey: string | undefined
   if (options.dependencies ?? true) {
-    const copies = new Map<string, { name: string; dir: string; entries: Set<string> }>()
-    for (const group of groups.values()) {
-      for (const spec of group.specs) {
-        const entry = ts.resolveModuleName(spec, join(root, group.importer), depOptions, ts.sys).resolvedModule?.resolvedFileName
-        if (!entry) continue
-        const dir = packageDirOf(entry, group.name)
-        if (!dir || relative(root, dir).startsWith('..')) continue
-        const copy = copies.get(dir) ?? { name: group.name, dir, entries: new Set<string>() }
-        copy.entries.add(entry)
-        copies.set(dir, copy)
+    const imported = [...groups.values()].flatMap((g) => [...g.specs].map((spec) => `${g.name}\0${dirname(g.importer)}\0${spec}`))
+    dependencyKey = createHash('sha256').update(`${resolutionKey}\0${imported.sort().join('\0')}`).digest('hex')
+    let copies = cached?.dependencyKey === dependencyKey ? keptCopies(root, cached.dependencies) : null
+    if (!copies) {
+      copies = new Map<string, InstalledCopy>()
+      for (const group of groups.values()) {
+        for (const spec of group.specs) {
+          const entry = resolver.entry(group.importer, spec)
+          if (!entry) continue
+          const dir = packageDirOf(entry, group.name)
+          if (!dir || relative(root, dir).startsWith('..')) continue
+          const copy = copies.get(dir) ?? { name: group.name, dir, entries: new Set<string>() }
+          copy.entries.add(entry)
+          copies.set(dir, copy)
+        }
       }
     }
     const cachedByDir = new Map(Object.values(cached?.dependencies ?? {}).map((d) => [d.dir, d]))
@@ -247,7 +293,7 @@ export async function updateIndex(root: string, options: UpdateOptions = {}): Pr
     }
   }
 
-  const index: SymbolIndex = { version: 1, root, files, dependencies }
+  const index: SymbolIndex = { version: 1, root, files, dependencies, resolutionKey, dependencyKey }
   await writeAtomic(cacheFile, JSON.stringify(index))
   return index
 }
