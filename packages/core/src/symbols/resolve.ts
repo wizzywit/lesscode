@@ -10,6 +10,8 @@ export interface Resolver {
 interface Config {
   options: ts.CompilerOptions
   cache: ts.ModuleResolutionCache
+  files: Set<string>
+  references: string[]
 }
 
 const builtins = new Set(builtinModules)
@@ -46,29 +48,51 @@ export function createResolver(root: string): Resolver {
     return found
   }
 
-  const configFor = (tsconfigPath: string | null): Config => {
+  const load = (tsconfigPath: string | null): Config => {
     const cached = configByPath.get(tsconfigPath)
     if (cached) return cached
     let options = fallbackOptions()
+    let files = new Set<string>()
+    let references: string[] = []
     if (tsconfigPath) {
       const read = ts.readConfigFile(tsconfigPath, ts.sys.readFile)
       if (!read.error) {
-        options = ts.parseJsonConfigFileContent(read.config, ts.sys, dirname(tsconfigPath), undefined, tsconfigPath).options
+        const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, dirname(tsconfigPath), undefined, tsconfigPath)
+        options = parsed.options
+        files = new Set(parsed.fileNames)
+        references = (parsed.projectReferences ?? []).map((ref) => {
+          const path = ts.sys.resolvePath(ref.path)
+          return path.endsWith('.json') ? path : join(path, 'tsconfig.json')
+        })
       }
     }
     const config = {
       options,
+      files,
+      references,
       cache: ts.createModuleResolutionCache(dirname(tsconfigPath ?? join(root, 'x')), (f) => f, options),
     }
     configByPath.set(tsconfigPath, config)
     return config
   }
 
+  const configFor = (tsconfigPath: string | null, absFile: string): Config => {
+    const config = load(tsconfigPath)
+    const file = absFile.split(sep).join('/')
+    if (config.files.has(file)) return config
+    for (const ref of config.references) {
+      if (!existsSync(ref)) continue
+      const referenced = load(ref)
+      if (referenced.files.has(file)) return referenced
+    }
+    return config
+  }
+
   return {
     resolve(fromFile, specifier) {
-      if (specifier.startsWith('node:') || builtins.has(specifier)) return null
+      if (specifier.startsWith('node:')) return null
       const absFrom = join(root, fromFile)
-      const config = configFor(nearestTsconfig(dirname(absFrom)))
+      const config = configFor(nearestTsconfig(dirname(absFrom)), absFrom)
       const { resolvedModule } = ts.resolveModuleName(specifier, absFrom, config.options, ts.sys, config.cache)
       if (!resolvedModule) return null
       let real: string
@@ -78,9 +102,10 @@ export function createResolver(root: string): Resolver {
         return null
       }
       const rel = relative(realRoot, real)
-      if (!rel.startsWith('..') && !rel.split(sep).includes('node_modules')) return rel.split(sep).join('/')
+      if (rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.split(sep).includes('node_modules')) return rel.split(sep).join('/')
       const name = packageName(real)
-      return name ? `npm:${name}` : null
+      if (!name || (builtins.has(specifier) && name !== specifier)) return null
+      return `npm:${name}`
     },
   }
 }
