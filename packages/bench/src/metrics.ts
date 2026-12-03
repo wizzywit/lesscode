@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { classifyPath, DEFAULT_SIZE_CONFIG, type SizeCount } from '@lesscode/core'
+import { DEFAULT_SIZE_CONFIG, isIndexable, type SizeCount } from '@lesscode/core'
 import { exec, failure, inheritedEnv, sh, succeeded } from './exec.ts'
 import type { BenchTask } from './task.ts'
 
@@ -187,8 +187,6 @@ export function parsePatch(patch: string): FilePatch[] {
   return files
 }
 
-export const CODE_FILE = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/
-
 const DEFINITION = (name: string): RegExp =>
   new RegExp(
     `^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:function\\*?|const|let|var|class)\\s+${escapeRegExp(name)}(?![\\w$])`,
@@ -200,7 +198,7 @@ export const REFERENCE = (name: string): RegExp => new RegExp(`(?<![\\w$])${esca
  * code files and does not add its own definition of that name.
  */
 export function reuseHits(patch: string, expected: BenchTask['expectedReuse']): number {
-  const source = parsePatch(patch).filter((f) => classifyPath(f.path) === 'source' && CODE_FILE.test(f.path))
+  const source = parsePatch(patch).filter((f) => isIndexable(f.path))
   const net = (select: (line: string) => number): number =>
     source.reduce(
       (n, f) => n + f.added.reduce((a, l) => a + select(l), 0) - f.removed.reduce((a, l) => a + select(l), 0),

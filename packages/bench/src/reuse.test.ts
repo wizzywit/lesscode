@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { type SymbolIndex, updateIndex } from '@lesscode/core'
 import { afterEach, describe, expect, it } from 'vitest'
+import { git } from './exec.ts'
 import { reuseHits } from './metrics.ts'
 import { indexedReuse, measureIndexedReuse, packageOf, reuseInputs, reuseMatcher } from './reuse.ts'
 
@@ -21,7 +21,7 @@ const tempDir = (): string => {
 
 async function indexOf(files: Record<string, string>): Promise<SymbolIndex> {
   const dir = tempDir()
-  execFileSync('git', ['init', '-q'], { cwd: dir })
+  await git(dir, ['init', '-q'])
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true })
     writeFileSync(join(dir, path), text)
@@ -275,6 +275,21 @@ describe('indexedReuse of a new use in a file that already imports the helper', 
     expect(indexedReuse(base, final, ['src/app.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
   })
 
+  it('counts the declaration of a default-exported function once, so replacing a local with it is not a new use', async () => {
+    const base = await indexOf({ ...USED, 'src/app.ts': "import { polygonArea } from './index'\nfunction helper() { return polygonArea([]) }\nexport const run = () => 1\n" })
+    const final = await indexOf({ ...USED, 'src/app.ts': "import { polygonArea } from './index'\nexport default function Page() { return polygonArea([]) }\nexport const run = () => 1\n" })
+    expect(indexedReuse(base, final, ['src/app.ts'], expected, '')).toEqual({ hits: 0, wrapped: 0, moved: 0 })
+  })
+
+  it('counts a new default-exported function that uses the helper', async () => {
+    const base = await indexOf({ ...USED, 'src/app.ts': "import { polygonArea } from './index'\nfunction helper() { return polygonArea([]) }\n" })
+    const final = await indexOf({
+      ...USED,
+      'src/app.ts': "import { polygonArea } from './index'\nfunction helper() { return polygonArea([]) }\nexport default function Page() { return polygonArea([]) }\n",
+    })
+    expect(indexedReuse(base, final, ['src/app.ts'], expected, '')).toEqual({ hits: 1, wrapped: 0, moved: 0 })
+  })
+
   it('does not count a new use of another function of the same name', async () => {
     const other = { ...BASE, 'src/other.ts': 'export function polygonArea(p: Point[]): number { return 2 }\n' }
     const app = "import { polygonArea } from './other'\nexport const run = () => polygonArea([])\n"
@@ -352,6 +367,23 @@ describe('reuseInputs', () => {
     ].join('\n')
     expect(reuseInputs(patch)).toEqual({ changed: ['src/app.ts'], addedLines: "import { x } from './x'" })
   })
+
+  it('leaves out declaration files, which the index does not hold', () => {
+    const patch = [
+      'diff --git a/src/types.d.ts b/src/types.d.ts',
+      '--- a/src/types.d.ts',
+      '+++ b/src/types.d.ts',
+      '@@ -1 +1,2 @@',
+      '+export declare const y: number',
+      'diff --git a/src/app.ts b/src/app.ts',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -1 +1,2 @@',
+      '+const x = 1',
+      '',
+    ].join('\n')
+    expect(reuseInputs(patch)).toEqual({ changed: ['src/app.ts'], addedLines: 'const x = 1' })
+  })
 })
 
 describe('measureIndexedReuse', () => {
@@ -378,5 +410,25 @@ describe('reuseMatcher', () => {
     const mod = reuseMatcher(index, { symbol: 'x', from: 'src/app.ts', kind: 'module' })!
     expect(mod({ file: 'src/app.ts', name: 'run' })).toBe(true)
     expect(reuseMatcher(index, { symbol: 'Collator', from: 'Intl', kind: 'global' })).toBeNull()
+  })
+
+  it('accepts the alternatives of a package or module entry, as the reuse metric counts them', async () => {
+    const index = await indexOf({ ...BASE, 'src/alt.ts': 'export const shoelace = 1\n' })
+    const pkg = reuseMatcher(index, { symbol: 'x', from: 'curvy', kind: 'package', alternatives: ['shoelace'] })!
+    expect(pkg({ file: 'src/alt.ts', name: 'shoelace' })).toBe(true)
+    expect(pkg({ file: 'npm:curvy', name: 'any' })).toBe(true)
+    expect(pkg({ file: 'src/app.ts', name: 'run' })).toBe(false)
+    const mod = reuseMatcher(index, { symbol: 'x', from: 'src/app.ts', kind: 'module', alternatives: ['shoelace'] })!
+    expect(mod({ file: 'src/alt.ts', name: 'shoelace' })).toBe(true)
+    expect(mod({ file: 'src/geo.ts', name: 'polygonArea' })).toBe(false)
+  })
+
+  it('agrees with indexedReuse on an alternative of a package entry', async () => {
+    const files = { ...BASE, 'src/alt.ts': 'export const shoelace = 1\n' }
+    const entry = { symbol: 'x', from: 'curvy', kind: 'package' as const, alternatives: ['shoelace'] }
+    const base = await indexOf(files)
+    const final = await indexOf({ ...files, 'src/app.ts': "import { shoelace } from './alt'\nexport const run = () => shoelace\n" })
+    expect(indexedReuse(base, final, ['src/app.ts'], [entry], '').hits).toBe(1)
+    expect(reuseMatcher(final, entry)!({ file: 'src/alt.ts', name: 'shoelace' })).toBe(true)
   })
 })

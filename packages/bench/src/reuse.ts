@@ -1,8 +1,8 @@
 import {
-  classifyPath, exportersOf, type FileRecord, findExports, NPM, referenceMap, referencesTo, type SymbolIndex, type SymbolTarget, updateIndex,
+  exportersOf, type FileRecord, findExports, isIndexable, NPM, referenceMap, referencesTo, type SymbolIndex, type SymbolTarget, updateIndex,
 } from '@lesscode/core'
 import { message } from './exec.ts'
-import { CODE_FILE, parsePatch, REFERENCE } from './metrics.ts'
+import { parsePatch, REFERENCE } from './metrics.ts'
 import type { BenchTask, ExpectedReuse, ReuseKind } from './task.ts'
 
 /** The start of the warning a failed index build leaves. */
@@ -32,21 +32,22 @@ export const isModule = (target: string, from: string): boolean => target === fr
  * Tells whether an index export or dependency export (`file` is `npm:<package>` for the latter) is the
  * helper an expected entry names, as the reuse metric identifies it: a symbol entry by the export
  * of `from`, one of its re-exports, or an `alternatives` name; a package entry by the package, also
- * through its `@types/` package; a module entry by the file. Null for a global, which nothing exports.
+ * through its `@types/` package; a module entry by the file; the two also by an `alternatives` name. Null for a global, which nothing exports.
  */
 export function reuseMatcher(index: SymbolIndex, entry: ExpectedReuse): ((hit: SymbolTarget) => boolean) | null {
   const { symbol, from, kind = 'symbol', alternatives } = entry
   if (kind === 'global') return null
-  if (kind === 'package') return (hit) => isPackage(hit.file, from)
-  if (kind === 'module') return (hit) => isModule(hit.file, from)
-  const targets = [{ file: from, name: symbol }, ...alternativeTargets(index, alternatives)]
+  const targets = [...(kind === 'symbol' ? [{ file: from, name: symbol }] : []), ...alternativeTargets(index, alternatives)]
   const accepted = targets.flatMap((t) => exportersOf(index, t))
-  return (hit) => accepted.some((t) => same(t, hit))
+  const named = (hit: SymbolTarget): boolean => accepted.some((t) => same(t, hit))
+  if (kind === 'package') return (hit) => isPackage(hit.file, from) || named(hit)
+  if (kind === 'module') return (hit) => isModule(hit.file, from) || named(hit)
+  return named
 }
 
 /** The source code files of a patch, in patch order, and their added lines. */
 export function reuseInputs(patch: string): { changed: string[]; addedLines: string } {
-  const source = parsePatch(patch).filter((f) => classifyPath(f.path) === 'source' && CODE_FILE.test(f.path))
+  const source = parsePatch(patch).filter((f) => isIndexable(f.path))
   return { changed: source.map((f) => f.path), addedLines: source.flatMap((f) => f.added).join('\n') }
 }
 
