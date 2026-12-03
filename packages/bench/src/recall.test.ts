@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { type SymbolIndex, updateIndex } from '@lesscode/core'
 import { afterEach, describe, expect, it } from 'vitest'
-import { keywordQuery, MISSED_TASKS, probeTask, recallTotals, renderRecall, STOP_WORDS } from './recall.ts'
+import { git } from './exec.ts'
+import { currentHarness, keywordQuery, MISSED_TASKS, probeTask, recallJson, recallTotals, renderRecall, STOP_WORDS } from './recall.ts'
 import type { BenchTask } from './task.ts'
 
 const dirs: string[] = []
@@ -15,7 +15,7 @@ afterEach(() => {
 async function indexOf(files: Record<string, string>): Promise<SymbolIndex> {
   const dir = mkdtempSync(join(tmpdir(), 'bench-recall-'))
   dirs.push(dir)
-  execFileSync('git', ['init', '-q'], { cwd: dir })
+  await git(dir, ['init', '-q'])
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true })
     writeFileSync(join(dir, path), text)
@@ -89,7 +89,7 @@ describe('probeTask', () => {
   it('matches a package entry by its npm: file and a module entry by its file', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'bench-recall-'))
     dirs.push(dir)
-    execFileSync('git', ['init', '-q'], { cwd: dir })
+    await git(dir, ['init', '-q'])
     mkdirSync(join(dir, 'node_modules', 'curvy'), { recursive: true })
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'a', dependencies: { curvy: '1.0.0' } }))
     writeFileSync(join(dir, 'node_modules', 'curvy', 'package.json'), JSON.stringify({ name: 'curvy', version: '1.0.0', types: 'index.d.ts' }))
@@ -149,5 +149,18 @@ describe('renderRecall', () => {
   it('names a task that could not be probed', () => {
     const md = renderRecall({ tasks: [{ id: 't', status: 'failed', error: 'setup broke' }], entries: [] })
     expect(md).toContain('t: failed: setup broke')
+  })
+})
+
+describe('recallJson', () => {
+  it('records the harness commit and dirty flag beside the result and totals', () => {
+    const json = recallJson({ tasks: [], entries: [] }, { harnessCommit: 'a'.repeat(40), harnessDirty: true })
+    expect(json).toMatchObject({ harnessCommit: 'a'.repeat(40), harnessDirty: true, tasks: [], entries: [], totals: { all: {}, missed: {} } })
+  })
+
+  it('reads the state of the harness checkout', async () => {
+    const harness = await currentHarness()
+    expect(harness.harnessCommit).toMatch(/^[0-9a-f]{40}$/)
+    expect(typeof harness.harnessDirty).toBe('boolean')
   })
 })

@@ -5,7 +5,7 @@ import { searchSymbols, type SymbolIndex, updateIndex } from '@lesscode/core'
 import type { BenchConfig } from './config.ts'
 import { message } from './exec.ts'
 import { reuseMatcher } from './reuse.ts'
-import { runSetup } from './run.ts'
+import { harnessCommit, harnessDirty, runSetup } from './run.ts'
 import { type BenchTask, loadTasks, type ReuseKind } from './task.ts'
 import { prepareWorkspace } from './workspace.ts'
 
@@ -197,6 +197,21 @@ export async function prepareRun(config: BenchConfig, prefix: string): Promise<{
   return { dir, root }
 }
 
+/** The harness commit and whether its checkout had uncommitted changes, as run and rescore results record them. */
+export interface HarnessState {
+  harnessCommit: string | null
+  harnessDirty: boolean | null
+}
+
+export const currentHarness = async (): Promise<HarnessState> => ({ harnessCommit: await harnessCommit(), harnessDirty: await harnessDirty() })
+
+/** The `recall.json` content: the harness state, the probe result and the totals. */
+export const recallJson = (result: RecallResult, harness: HarnessState) => ({
+  ...harness,
+  ...result,
+  totals: { all: recallTotals(result.entries, null), missed: recallTotals(result.entries, MISSED_TASKS) },
+})
+
 export interface RecallOptions {
   task?: string
 }
@@ -217,10 +232,7 @@ export async function runRecall(config: BenchConfig, options: RecallOptions = {}
     console.error(`recall ${task.id} ${last.status}${last.error ? `: ${last.error}` : ''}`)
   }
   const markdown = renderRecall(result)
-  await writeFile(
-    join(dir, 'recall.json'),
-    JSON.stringify({ ...result, totals: { all: recallTotals(result.entries, null), missed: recallTotals(result.entries, MISSED_TASKS) } }, null, 2) + '\n',
-  )
+  await writeFile(join(dir, 'recall.json'), JSON.stringify(recallJson(result, await currentHarness()), null, 2) + '\n')
   await writeFile(join(dir, 'recall.md'), markdown)
   return { dir, markdown }
 }

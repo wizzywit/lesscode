@@ -1,14 +1,14 @@
-import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import { classifyPath, type FunctionNode, searchSymbols, type SymbolIndex, topLevelDeclarations } from '@lesscode/core'
+import { type FunctionNode, isIndexable, searchSymbols, type SymbolIndex, topLevelDeclarations } from '@lesscode/core'
 import ts from 'typescript'
 import type { BenchConfig } from './config.ts'
-import { message } from './exec.ts'
-import { CODE_FILE, parsePatch } from './metrics.ts'
+import { git, message } from './exec.ts'
+import { parsePatch } from './metrics.ts'
 import {
-  cell, MISSED_TASKS, names as hitNames, prepareRun, RECALL_LIMIT, type Recall, type Rank, rankText, recallOf, selectTasks, share, TOP_SHOWN, type TopHit,
+  cell, currentHarness, type HarnessState, MISSED_TASKS, names as hitNames, prepareRun, RECALL_LIMIT, type Recall, type Rank, rankText, recallOf, selectTasks, share, TOP_SHOWN, type TopHit,
   withIndexedWorkspace,
 } from './recall.ts'
 import { reuseMatcher } from './reuse.ts'
@@ -93,9 +93,8 @@ export function newDeclarations(path: string, before: string | null, after: stri
   return declarations(path, after).filter((d) => !had.has(d.name))
 }
 
-/** Files whose declarations count: classified as source, a code file, not held out. Test files are classified `test`. */
-const countable = (path: string, task: BenchTask): boolean =>
-  classifyPath(path) === 'source' && CODE_FILE.test(path) && !(task.heldOut ?? []).includes(path)
+/** Files whose declarations count: the files the index holds, not held out. Test files are not indexed. */
+const countable = (path: string, task: BenchTask): boolean => isIndexable(path) && !(task.heldOut ?? []).includes(path)
 
 /** `rank`: 1-based position of the first matching hit among the best declaration's results, null when absent or when the run has no new declaration, `n/a` for a global. */
 export interface DeclQuery {
@@ -134,17 +133,25 @@ export interface DeclRun {
   entries: DeclEntry[]
 }
 
-const applyPatch = (dir: string, patch: string, extra: string[]): void => {
-  execFileSync('git', ['apply', ...extra, '-'], { cwd: dir, input: patch, stdio: ['pipe', 'pipe', 'pipe'] })
+/** Applies the patch through the harness's isolated git; the patch file lives outside the workspace. */
+const applyPatch = async (dir: string, patch: string, extra: string[]): Promise<void> => {
+  const home = await mkdtemp(join(tmpdir(), 'pcb-decl-'))
+  try {
+    const file = join(home, 'probe.patch')
+    await writeFile(file, patch)
+    await git(dir, ['apply', ...extra, file])
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
 }
 
 /** Reverses an applied patch. When that fails, resets the workspace to its commit so the next run starts clean, and rethrows. */
-export function revertPatch(dir: string, patch: string): void {
+export async function revertPatch(dir: string, patch: string): Promise<void> {
   try {
-    applyPatch(dir, patch, ['-R'])
+    await applyPatch(dir, patch, ['-R'])
   } catch (err) {
-    execFileSync('git', ['checkout', '-q', '--', '.'], { cwd: dir, stdio: 'pipe' })
-    execFileSync('git', ['clean', '-fdq'], { cwd: dir, stdio: 'pipe' })
+    await git(dir, ['checkout', '-q', '--', '.'])
+    await git(dir, ['clean', '-fdq'])
     throw err
   }
 }
@@ -153,17 +160,17 @@ export function revertPatch(dir: string, patch: string): void {
  * Applies a run's patch to the workspace, runs the name and signature query of every new declaration against the
  * base index and records the best rank of each expected entry; the workspace is put back as it was. Throws when the patch does not apply.
  */
-export function probeDeclarations(
+export async function probeDeclarations(
   index: SymbolIndex,
   task: BenchTask,
   dir: string,
   patch: string,
-): { declarations: DeclProbe[]; entries: DeclEntry[] } {
+): Promise<{ declarations: DeclProbe[]; entries: DeclEntry[] }> {
   const files = parsePatch(patch).map((f) => f.path).filter((p) => countable(p, task))
   const read = (p: string): string | null => (existsSync(join(dir, p)) ? readFileSync(join(dir, p), 'utf8') : null)
   const before = new Map(files.map((p) => [p, read(p)]))
   const found: { decl: Declaration; file: string }[] = []
-  applyPatch(dir, patch, [])
+  await applyPatch(dir, patch, [])
   try {
     for (const file of files) {
       const after = read(file)
@@ -171,7 +178,7 @@ export function probeDeclarations(
       for (const decl of newDeclarations(file, before.get(file) ?? null, after)) found.push({ decl, file })
     }
   } finally {
-    revertPatch(dir, patch)
+    await revertPatch(dir, patch)
   }
   const search = (text: string) => searchSymbols(index, { text, limit: RECALL_LIMIT })
   const hits = found.map(({ decl }) => ({ name: search(decl.name), signature: search(decl.query) }))
@@ -292,6 +299,14 @@ export function renderDeclRecall(runs: DeclRun[]): string {
   return lines.join('\n') + '\n'
 }
 
+/** The `recall-decl.json` content: the harness state, the runs and the totals. */
+export const declJson = (runs: DeclRun[], harness: HarnessState) => ({
+  ...harness,
+  runs,
+  totals: declTotals(runs, null),
+  perTask: declTaskTotals(runs),
+})
+
 interface SavedRun {
   task: string
   round: string
@@ -341,10 +356,10 @@ export async function runDeclarationRecall(config: BenchConfig, options: Declara
     const toProbe = mine.filter((m) => m.run.status === 'ok')
     if (toProbe.length) {
       try {
-        await withIndexedWorkspace(task, root, (index, workspace) => {
+        await withIndexedWorkspace(task, root, async (index, workspace) => {
           for (const m of toProbe) {
             try {
-              Object.assign(m.run, probeDeclarations(index, task, workspace, m.saved.patch))
+              Object.assign(m.run, await probeDeclarations(index, task, workspace, m.saved.patch))
             } catch (err) {
               Object.assign(m.run, { status: 'failed', error: message(err) })
             }
@@ -360,7 +375,7 @@ export async function runDeclarationRecall(config: BenchConfig, options: Declara
     }
   }
   const markdown = renderDeclRecall(runs)
-  await writeFile(join(dir, 'recall-decl.json'), JSON.stringify({ runs, totals: declTotals(runs, null), perTask: declTaskTotals(runs) }, null, 2) + '\n')
+  await writeFile(join(dir, 'recall-decl.json'), JSON.stringify(declJson(runs, await currentHarness()), null, 2) + '\n')
   await writeFile(join(dir, 'recall-decl.md'), markdown)
   return { dir, markdown }
 }

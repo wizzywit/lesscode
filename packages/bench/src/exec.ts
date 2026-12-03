@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import type { Readable } from 'node:stream'
+import { isolatedGitEnv } from '@lesscode/core'
 
 export interface ExecResult {
   exitCode: number | null
@@ -161,24 +162,13 @@ const GIT_FLAGS = [
 /** Flags for every diff the harness reads. */
 export const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '--no-renames']
 
-/** Inherited variables git still needs to reach a remote; every other GIT_* is dropped. */
-const GIT_TRANSPORT = new Set(['GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_SSH_VARIANT', 'GIT_ASKPASS'])
-
-function gitEnv(overrides: Record<string, string>): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {}
-  for (const [name, value] of Object.entries(process.env)) {
-    if (!name.startsWith('GIT_') || GIT_TRANSPORT.has(name)) env[name] = value
-  }
-  return { ...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1', ...overrides }
-}
-
 /**
  * Runs git without the user's global or system config and without GIT_* variables inherited
  * from the parent, which could point it at another repository or index; throws when git fails.
  * `env` adds variables for this call, such as GIT_INDEX_FILE.
  */
 export async function git(cwd: string | undefined, args: string[], env: Record<string, string> = {}): Promise<string> {
-  const result = await exec('git', [...GIT_FLAGS, ...args], { cwd, timeoutMs: GIT_TIMEOUT_MS, env: gitEnv(env) })
+  const result = await exec('git', [...GIT_FLAGS, ...args], { cwd, timeoutMs: GIT_TIMEOUT_MS, env: isolatedGitEnv(env) })
   if (!succeeded(result)) throw new Error(failure(`git ${args[0]}`, result))
   return result.stdout
 }
