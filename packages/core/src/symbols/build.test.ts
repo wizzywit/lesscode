@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defaultCacheFile, updateIndex } from './build.ts'
+import { defaultCacheFile, EXTRACTOR_VERSION, isIndexable, updateIndex } from './build.ts'
 import { extractFile } from './extract.ts'
 import { createResolver } from './resolve.ts'
 
@@ -204,6 +204,24 @@ describe('updateIndex files', () => {
     expect(index.files['src/a.ts']).toMatchObject({ locals: [], globalUses: [] })
   })
 
+  it('writes the extractor version into the cache', async () => {
+    await updateIndex(root, { dependencies: false })
+    expect(JSON.parse(readFileSync(await defaultCacheFile(root), 'utf8')).extractorVersion).toBe(EXTRACTOR_VERSION)
+  })
+
+  it.each([EXTRACTOR_VERSION - 1, undefined])('does not reuse records written by extractor version %s', async (older) => {
+    await updateIndex(root, { dependencies: false })
+    const cacheFile = await defaultCacheFile(root)
+    const old = JSON.parse(readFileSync(cacheFile, 'utf8'))
+    old.files['src/a.ts'].exports = [{ name: 'stale', kind: 'const', line: 1, signature: 'stale', doc: '', uses: [] }]
+    old.extractorVersion = older
+    writeFileSync(cacheFile, JSON.stringify(old))
+    const c = counting()
+    const index = await updateIndex(root, { dependencies: false, extract: c.extract })
+    expect(c.calls.sort()).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(index.files['src/a.ts']?.exports.map((e) => e.name)).toEqual(['a'])
+  })
+
   it('leaves no temp file when the cache cannot be renamed into place', async () => {
     const cacheFile = join(root, 'blocked')
     mkdirSync(cacheFile)
@@ -360,6 +378,32 @@ describe('updateIndex dependencies', () => {
     expect(names(index, 'points-on-curve')).toEqual(['simplify'])
   })
 
+  it('does not reuse dependency entries written by another extractor version', async () => {
+    const first = await updateIndex(root)
+    const cacheFile = await defaultCacheFile(root)
+    const old = JSON.parse(readFileSync(cacheFile, 'utf8'))
+    old.dependencies['points-on-curve'].exports = []
+    old.extractorVersion = EXTRACTOR_VERSION - 1
+    writeFileSync(cacheFile, JSON.stringify(old))
+    const again = await updateIndex(root)
+    expect(names(again, 'points-on-curve')).toEqual(names(first, 'points-on-curve'))
+    expect(names(again, 'points-on-curve')).toContain('simplify')
+  })
+
+  it.each([
+    ['null', null],
+    ['without exports', { package: 'points-on-curve', version: '1.0.0', dir: 'node_modules/points-on-curve', entries: ['node_modules/points-on-curve/index.d.ts'] }],
+    ['with a non-array exports', { package: 'points-on-curve', version: '1.0.0', dir: 'node_modules/points-on-curve', entries: ['node_modules/points-on-curve/index.d.ts'], exports: 'x' }],
+  ])('drops a malformed dependency entry (%s) and rebuilds it', async (_label, entry) => {
+    await updateIndex(root)
+    const cacheFile = await defaultCacheFile(root)
+    const bad = JSON.parse(readFileSync(cacheFile, 'utf8'))
+    bad.dependencies['points-on-curve'] = entry
+    writeFileSync(cacheFile, JSON.stringify(bad))
+    const index = await updateIndex(root)
+    expect(names(index, 'points-on-curve')).toContain('simplify')
+  })
+
   it('indexes a package that a changed file starts to import', async () => {
     put('node_modules/sub/package.json', JSON.stringify({ name: 'sub', version: '2.0.0', exports: { './x': { types: './x.d.ts' } } }))
     put('node_modules/sub/x.d.ts', 'export declare const fromSub: number;\n')
@@ -468,5 +512,15 @@ describe('updateIndex concurrency', () => {
     }
     const cache = JSON.parse(readFileSync(await defaultCacheFile(root), 'utf8'))
     expect(cache.version).toBe(1)
+  })
+})
+
+describe('isIndexable', () => {
+  it.each(['src/a.ts', 'src/a.tsx', 'a.mts', 'a.cts', 'a.js', 'a.jsx', 'a.mjs', 'a.cjs'])('accepts source file %s', (path) => {
+    expect(isIndexable(path)).toBe(true)
+  })
+
+  it.each(['src/types.d.ts', 'src/a.test.ts', 'src/__tests__/a.ts', 'README.md', 'a.json', 'src/a.css'])('rejects %s', (path) => {
+    expect(isIndexable(path)).toBe(false)
   })
 })

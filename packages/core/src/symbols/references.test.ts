@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { type DependencyExports, type SymbolIndex, updateIndex } from './build.ts'
+import { type DependencyExports, EXTRACTOR_VERSION, type SymbolIndex, updateIndex } from './build.ts'
 import { extractFile } from './extract.ts'
 import { type ReferenceStats, exportersOf, findExports, referenceMap, referencesTo } from './references.ts'
 import type { ExportedSymbol } from './types.ts'
@@ -26,7 +26,7 @@ const build = (sources: Record<string, string>, dependencies: Record<string, Dep
       file.resolved[spec] = [`${base}.ts`, `${base}/index.ts`].find((p) => p in files) ?? null
     }
   }
-  return { version: 1, root: '/r', files, dependencies }
+  return { version: 1, extractorVersion: EXTRACTOR_VERSION, root: '/r', files, dependencies }
 }
 
 const GEO = 'export function polygonArea(p) { return 1 }\nexport function perimeterRatio(p) { return polygonArea(p) }\n'

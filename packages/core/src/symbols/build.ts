@@ -19,6 +19,8 @@ export interface DependencyExports {
 
 export interface SymbolIndex {
   version: 1
+  /** Version of what the extractor and the dependency walk write; records of another version are rebuilt. */
+  extractorVersion: number
   root: string
   files: Record<string, FileRecord>
   dependencies: Record<string, DependencyExports>
@@ -37,6 +39,9 @@ export interface UpdateOptions {
   resolver?: typeof createResolver
 }
 
+/** Bump it in any change that alters what `extractFile`, the dependency walk or a record field means. */
+export const EXTRACTOR_VERSION = 1
+
 const MAX_BYTES = 1024 * 1024
 const MAX_DEPTH = 5
 const SOURCE_EXT = /\.(?:[cm]?[jt]s|[jt]sx)$/
@@ -46,7 +51,8 @@ export async function defaultCacheFile(root: string): Promise<string> {
   return join(isAbsolute(dir) ? dir : join(root, dir), 'lesscode', 'symbols-v1.json')
 }
 
-const isIndexable = (path: string): boolean =>
+/** Whether the index holds a path: a source file by `classifyPath` with a code extension, `.d.ts` excluded. */
+export const isIndexable = (path: string): boolean =>
   SOURCE_EXT.test(path) && !path.endsWith('.d.ts') && classifyPath(path) === 'source'
 
 const listFiles = async (root: string): Promise<string[]> => {
@@ -107,14 +113,35 @@ const resolutionKeyOf = async (root: string, paths: string[]): Promise<string> =
 /** Changes within this margin of the previous build are not trusted to the stat check (coarse mtimes, clock skew). */
 const RACY_MARGIN_MS = 2000
 
+const validDependency = (d: unknown): d is DependencyExports => {
+  const dep = d as Partial<DependencyExports> | null
+  return (
+    !!dep &&
+    typeof dep.package === 'string' &&
+    typeof dep.version === 'string' &&
+    typeof dep.dir === 'string' &&
+    Array.isArray(dep.entries) &&
+    Array.isArray(dep.exports)
+  )
+}
+
 const loadCache = async (cacheFile: string, root: string): Promise<(SymbolIndex & { writtenAt: number }) | null> => {
   try {
     const [text, info] = await Promise.all([readFile(cacheFile, 'utf8'), stat(cacheFile)])
     const parsed = JSON.parse(text) as Partial<SymbolIndex> | null
-    if (parsed?.version !== 1 || parsed.root !== root || !parsed.files || typeof parsed.files !== 'object') return null
-    const { resolutionKey, dependencyKey, startedAt } = parsed
+    if (parsed?.version !== 1 || parsed.extractorVersion !== EXTRACTOR_VERSION || parsed.root !== root) return null
+    if (!parsed.files || typeof parsed.files !== 'object') return null
+    const { resolutionKey, startedAt } = parsed
     const writtenAt = info.mtimeMs
-    return { version: 1, root, files: parsed.files, dependencies: parsed.dependencies ?? {}, resolutionKey, dependencyKey, startedAt, writtenAt }
+    const dependencies: Record<string, DependencyExports> = {}
+    let dropped = false
+    for (const [key, dep] of Object.entries(parsed.dependencies ?? {})) {
+      if (validDependency(dep)) dependencies[key] = dep
+      else dropped = true
+    }
+    // a dropped entry must be extracted again, which a matching dependency key would skip
+    const dependencyKey = dropped ? undefined : parsed.dependencyKey
+    return { version: 1, extractorVersion: EXTRACTOR_VERSION, root, files: parsed.files, dependencies, resolutionKey, dependencyKey, startedAt, writtenAt }
   } catch {
     return null
   }
@@ -358,7 +385,7 @@ export async function updateIndex(root: string, options: UpdateOptions = {}): Pr
     }
   }
 
-  const index: SymbolIndex = { version: 1, root, files, dependencies, resolutionKey, dependencyKey, startedAt }
+  const index: SymbolIndex = { version: 1, extractorVersion: EXTRACTOR_VERSION, root, files, dependencies, resolutionKey, dependencyKey, startedAt }
   await writeAtomic(cacheFile, JSON.stringify(index))
   return index
 }
