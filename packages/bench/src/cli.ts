@@ -5,13 +5,14 @@ import { parseArgs } from 'node:util'
 import { killAll, message } from './exec.ts'
 import { renderMultiRunReport, renderReport } from './report.ts'
 import { type BenchConfig, parseBenchConfig } from './config.ts'
+import { runDeclarationRecall } from './recall-decl.ts'
 import { runRecall } from './recall.ts'
 import { type RescoreOptions, rescoreRun } from './rescore.ts'
 import { type RunResult, runBench } from './run.ts'
 
 const USAGE = `Usage:
   bench run [--task <id>] [--variant <name>] [--config <path>] [--reference]
-  bench recall [--task <id>] [--out <file>] [--config <path>]
+  bench recall [--declarations [--runs <roundDir>...]] [--task <id>] [--out <file>] [--config <path>]
   bench report <runDir> [<runDir>...] [--out <file>]
   bench rescore <runDir> [<runDir>...] [--config <path>] [--recompute-index]`
 
@@ -71,6 +72,8 @@ async function main(argv: string[]): Promise<number> {
       config: { type: 'string', default: 'bench.config.json' },
       out: { type: 'string' },
       reference: { type: 'boolean' },
+      declarations: { type: 'boolean' },
+      runs: { type: 'string', multiple: true },
       'recompute-index': { type: 'boolean' },
     },
   })
@@ -82,7 +85,10 @@ async function main(argv: string[]): Promise<number> {
     return 0
   }
   if (command === 'recall') {
-    const { markdown } = await runRecall(await readConfig(values.config), { task: values.task })
+    const config = await readConfig(values.config)
+    const { markdown } = values.declarations
+      ? await runDeclarationRecall(config, { task: values.task, runs: values.runs })
+      : await runRecall(config, { task: values.task })
     if (values.out) await writeFile(values.out, markdown)
     process.stdout.write(markdown)
     return 0

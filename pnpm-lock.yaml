@@ -127,6 +127,9 @@ importers:
       jscpd:
         specifier: 5.4.3
         version: 5.4.3
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
 
   packages/core:
     dependencies:
