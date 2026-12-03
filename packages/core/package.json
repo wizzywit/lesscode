@@ -6,7 +6,9 @@
   "license": "Apache-2.0",
   "exports": { ".": "./src/index.ts" },
   "dependencies": {
-    "picomatch": "4.0.7"
+    "module-replacements": "3.4.0",
+    "picomatch": "4.0.7",
+    "typescript": "6.0.3"
   },
   "devDependencies": {
     "@types/picomatch": "4.0.3"

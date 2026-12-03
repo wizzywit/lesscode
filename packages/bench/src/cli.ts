@@ -5,13 +5,16 @@ import { parseArgs } from 'node:util'
 import { killAll, message } from './exec.ts'
 import { renderMultiRunReport, renderReport } from './report.ts'
 import { type BenchConfig, parseBenchConfig } from './config.ts'
-import { rescoreRun } from './rescore.ts'
+import { runDeclarationRecall } from './recall-decl.ts'
+import { runRecall } from './recall.ts'
+import { type RescoreOptions, rescoreRun } from './rescore.ts'
 import { type RunResult, runBench } from './run.ts'
 
 const USAGE = `Usage:
   bench run [--task <id>] [--variant <name>] [--config <path>] [--reference]
+  bench recall [--declarations [--runs <roundDir>...]] [--task <id>] [--out <file>] [--config <path>]
   bench report <runDir> [<runDir>...] [--out <file>]
-  bench rescore <runDir> [<runDir>...] [--config <path>]`
+  bench rescore <runDir> [<runDir>...] [--config <path>] [--recompute-index]`
 
 async function readResults(runDir: string): Promise<RunResult[]> {
   const files = (await readdir(runDir)).filter((f) => f.endsWith('.json')).sort()
@@ -46,11 +49,11 @@ async function readConfig(path: string): Promise<BenchConfig> {
   return parseBenchConfig(raw, path)
 }
 
-/** Adds the held-out test result to each run's results; fails when any result could not be rescored. */
-async function rescore(config: BenchConfig, dirs: string[]): Promise<number> {
+/** Adds the held-out test result and the index reuse to each run's results; fails when any result could not be rescored. */
+async function rescore(config: BenchConfig, dirs: string[], options: RescoreOptions): Promise<number> {
   let failed = 0
   for (const dir of dirs) {
-    const { rescored, skipped, failed: errors } = await rescoreRun(config, dir)
+    const { rescored, skipped, failed: errors } = await rescoreRun(config, dir, options)
     failed += errors.length
     console.log(`${basename(dir)}: ${rescored.length} rescored, ${skipped.length} skipped, ${errors.length} failed`)
     for (const line of skipped) console.log(`  skipped ${line}`)
@@ -69,6 +72,9 @@ async function main(argv: string[]): Promise<number> {
       config: { type: 'string', default: 'bench.config.json' },
       out: { type: 'string' },
       reference: { type: 'boolean' },
+      declarations: { type: 'boolean' },
+      runs: { type: 'string', multiple: true },
+      'recompute-index': { type: 'boolean' },
     },
   })
   const [command, ...runDirs] = positionals
@@ -78,7 +84,22 @@ async function main(argv: string[]): Promise<number> {
     console.log(await runBench(config, { task: values.task, variant: values.variant, reference: values.reference }))
     return 0
   }
-  if (command === 'rescore' && runDirs.length) return rescore(await readConfig(values.config), runDirs)
+  if (command === 'recall') {
+    if (values.runs && !values.declarations) {
+      console.error(`--runs needs --declarations\n${USAGE}`)
+      return 1
+    }
+    const config = await readConfig(values.config)
+    const { markdown } = values.declarations
+      ? await runDeclarationRecall(config, { task: values.task, runs: values.runs })
+      : await runRecall(config, { task: values.task })
+    if (values.out) await writeFile(values.out, markdown)
+    process.stdout.write(markdown)
+    return 0
+  }
+  if (command === 'rescore' && runDirs.length) {
+    return rescore(await readConfig(values.config), runDirs, { recomputeIndex: values['recompute-index'] })
+  }
   if (command === 'report' && runDirs.length) {
     const report =
       runDirs.length === 1

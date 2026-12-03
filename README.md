@@ -24,7 +24,7 @@ lesscode is built to enforce the rules deterministically instead of asking nicel
 - **Measured:** every feature is checked against a benchmark of real tasks before it ships.
 
 > [!NOTE]
-> lesscode is in early development. The benchmark is done; the symbol index and the MCP reuse search are being built. Nothing is published to npm yet.
+> lesscode is in early development. The benchmark, the symbol index and the MCP reuse search are done. Nothing is published to npm yet.
 
 ## How it works
 
@@ -35,7 +35,7 @@ agent edits code
   └─ CI gate        size, duplication and dependency checks  (backstop for every agent and human)
 ```
 
-All three read the same symbol index of your repository, built with the TypeScript compiler API and updated incrementally. The full design, with the evidence behind it, is in [docs/design.md](docs/design.md).
+All three read the same symbol index of your repository, built with the TypeScript compiler API and updated incrementally. The MCP server is described in [packages/mcp/README.md](packages/mcp/README.md). The full design, with the evidence behind it, is in [docs/design.md](docs/design.md).
 
 ## Baseline: what agents do today
 
@@ -46,6 +46,7 @@ The benchmark runs Claude Code on 19 real feature tasks from three open-source T
 | Feature works (hidden tests pass) | 96% of runs |
 | Change ready to merge (all tests and typecheck pass) | 91% of runs |
 | Expected existing helper reused | 77% (69 of 90) |
+| Expected existing helper reused (symbol index) | 77% (69 of 90; the reference solutions score 30 of 30) |
 | Tasks where the helper was never reused | 5 of 19 |
 
 The agent usually gets the feature right. What it does not do is look for the code that already exists: on five tasks it rewrote an existing helper in every run, and running the tests did not change that. That gap is what lesscode is for. Full results and per-task numbers: [bench/README.md](bench/README.md#baseline-2026-12-02).
@@ -55,7 +56,7 @@ The agent usually gets the feature right. What it does not do is look for the co
 | Step | What | Status |
 | --- | --- | --- |
 | 1 | Benchmark harness and baseline | ✅ Done |
-| 2 | Symbol index, MCP reuse search, npm replacement lookup | 🚧 In progress |
+| 2 | Symbol index, MCP reuse search, npm replacement lookup | ✅ Done |
 | 3 | Claude Code hooks: block duplicate exports, reuse receipt | Planned |
 | 4 | Size counter, CI gate, PR reuse report, dependency vetting | Planned |
 | 5 | Stacked pull requests on plain git branches | Planned |
@@ -77,7 +78,9 @@ pnpm bench report bench-results/<run-dir>
 | --- | --- | --- |
 | `pnpm bench run` | Runs every task (or `--task <id>`) with the agent and writes results to `bench-results/` | about $9–10 per round of 19 tasks |
 | `pnpm bench run --reference` | Applies each task's reference solution instead of the agent | free |
-| `pnpm bench rescore <run-dir>` | Adds the hidden-test result to older runs by replaying their saved patch | free |
+| `pnpm bench rescore <run-dir>` | Adds the hidden-test result and the index reuse to older runs by replaying their saved patch; `--recompute-index` recomputes the index reuse after its rules change | free (no tokens; reruns the task's setup, up to twice) |
+| `pnpm bench recall` | Checks whether `searchSymbols` shows each task's expected helper in its top 10 for the task prompt and for its keywords; `--task <id>` limits it to one task | free (no tokens; checks out and sets up every task) |
+| `pnpm bench recall --declarations` | Checks whether the name or signature of each new function in the saved runs of the missed tasks would have shown the helper | free (no tokens; sets up the missed tasks) |
 | `pnpm bench report <run-dir>…` | Markdown report per run, per task and per variant | free |
 
 The baseline cost $28.30 for 57 runs (median $0.19 per run). One large task, odudu-006, accounts for 40–48% of each round.
@@ -101,7 +104,8 @@ lesscode does not depend on any of them; they are test material only.
 
 ```text
 packages/
-├── core/     size counter, e18e replacement lookup, symbol index (in progress)
+├── core/     size counter, e18e replacement lookup, symbol index
+├── mcp/      MCP server: find_existing_code, check_npm_package
 └── bench/    benchmark harness: workspace, agent, metrics, rescore, report, CLI
 bench/tasks/  19 fail-to-pass tasks with held-out tests and reference solutions
 docs/         design and benchmark reference

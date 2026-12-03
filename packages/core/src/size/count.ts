@@ -14,10 +14,27 @@ export interface SizeCount {
   pureDeletion: boolean
 }
 
+type Matcher = (path: string) => boolean
+const matchers = new WeakMap<SizeConfig, { excluded: Matcher; docs: Matcher; tests: Matcher }>()
+
+const matchersFor = (config: SizeConfig) => {
+  let known = matchers.get(config)
+  if (!known) {
+    known = {
+      excluded: picomatch([...config.excluded], { dot: true }),
+      docs: picomatch([...config.docs], { dot: true }),
+      tests: picomatch([...config.tests], { dot: true }),
+    }
+    matchers.set(config, known)
+  }
+  return known
+}
+
 export function classifyPath(path: string, config: SizeConfig = DEFAULT_SIZE_CONFIG): PathClass {
-  if (picomatch.isMatch(path, config.excluded, { dot: true })) return 'excluded'
-  if (picomatch.isMatch(path, config.docs, { dot: true })) return 'docs'
-  if (picomatch.isMatch(path, config.tests, { dot: true })) return 'test'
+  const match = matchersFor(config)
+  if (match.excluded(path)) return 'excluded'
+  if (match.docs(path)) return 'docs'
+  if (match.tests(path)) return 'test'
   return 'source'
 }
 

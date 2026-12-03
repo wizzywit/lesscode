@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { diffWarnings, reuseHits } from './metrics.ts'
 import type { BenchTask } from './task.ts'
 import { applyHeldOut, captureDiff, guardGitInfo, overwriteHeldOut, prepareWorkspace, repoName, restorePaths, snapshotTree } from './workspace.ts'
+import { git as isolatedGit } from './exec.ts'
 
 const run = promisify(execFile)
 const GIT = [
@@ -16,7 +17,7 @@ const GIT = [
   '-c', 'core.hooksPath=/dev/null',
 ]
 const git = async (cwd: string, ...args: string[]): Promise<string> =>
-  (await run('git', [...GIT, ...args], { cwd })).stdout.trim()
+  (await isolatedGit(cwd, [...GIT, ...args])).trim()
 
 const dirs: string[] = []
 let root: string

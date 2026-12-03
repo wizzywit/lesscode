@@ -1,9 +1,9 @@
 export type PathClass = 'source' | 'test' | 'docs' | 'excluded'
 
 export interface SizeConfig {
-  excluded: string[]
-  docs: string[]
-  tests: string[]
+  readonly excluded: readonly string[]
+  readonly docs: readonly string[]
+  readonly tests: readonly string[]
 }
 
 export const DEFAULT_SIZE_CONFIG: SizeConfig = {

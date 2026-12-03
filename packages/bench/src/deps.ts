@@ -1,6 +1,5 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { microUtilsReplacements, nativeReplacements } from 'module-replacements'
 import { isObject } from './config.ts'
 import { DIFF_FLAGS, git } from './exec.ts'
 import { withFreshIndex } from './workspace.ts'
@@ -90,21 +89,6 @@ export async function addedDependencies(dir: string, baseCommit: string): Promis
     }
   }
   return added
-}
-
-const PLATFORM_TYPES = new Set(['native', 'simple'])
-const PLATFORM_MANIFESTS = [nativeReplacements, microUtilsReplacements]
-
-export function platformCovered(names: string[]): string[] {
-  return names.filter((name) =>
-    PLATFORM_MANIFESTS.some((manifest) =>
-      Object.hasOwn(manifest.mappings, name) &&
-      manifest.mappings[name].replacements.some((id) => {
-        const type = Object.hasOwn(manifest.replacements, id) ? manifest.replacements[id].type : undefined
-        return type !== undefined && PLATFORM_TYPES.has(type)
-      }),
-    ),
-  )
 }
 
 const NON_REGISTRY = /^(workspace:|catalog:|jsr:|file:|link:|portal:|git[+:]|github:|gitlab:|bitbucket:|gist:|https?:|\.{0,2}\/|~\/)/i

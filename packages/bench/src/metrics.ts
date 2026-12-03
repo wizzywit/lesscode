@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { classifyPath, DEFAULT_SIZE_CONFIG, type SizeCount } from '@lesscode/core'
+import { DEFAULT_SIZE_CONFIG, isIndexable, type SizeCount } from '@lesscode/core'
 import { exec, failure, inheritedEnv, sh, succeeded } from './exec.ts'
 import type { BenchTask } from './task.ts'
 
@@ -23,7 +23,14 @@ export interface RunMetrics {
   size: SizeCount | null
   netSourceLines: number | null
   duplicatedBlocksAdded: number | null
+  /** Name-based proxy: expected helpers that gain net references by name in source code files. */
   reuseHits: number | null
+  /** Expected helpers newly imported or called according to the symbol index, extract-and-wrap included. */
+  reuseHitsIndexed: number | null
+  /** The part of `reuseHitsIndexed` that counted an extract-and-wrap refactor. */
+  reuseWrapped: number | null
+  /** The part of `reuseHitsIndexed` that counted a helper moved to another file its importers now import. */
+  reuseMoved: number | null
   reuseExpected: number
   dependenciesAdded: number | null
   dependenciesCoveredByPlatform: number | null
@@ -120,7 +127,7 @@ export async function runTests(cmd: string, cwd: string, timeoutMs = 600000): Pr
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-interface FilePatch {
+export interface FilePatch {
   path: string
   added: string[]
   removed: string[]
@@ -158,7 +165,7 @@ function headerPath(paths: string): string {
 }
 
 /** Splits a `git diff --no-renames` patch into its files' added and removed lines. */
-function parsePatch(patch: string): FilePatch[] {
+export function parsePatch(patch: string): FilePatch[] {
   const files: FilePatch[] = []
   let current: FilePatch | undefined
   let inHunk = false
@@ -180,20 +187,18 @@ function parsePatch(patch: string): FilePatch[] {
   return files
 }
 
-const CODE_FILE = /\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/
-
 const DEFINITION = (name: string): RegExp =>
   new RegExp(
     `^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:function\\*?|const|let|var|class)\\s+${escapeRegExp(name)}(?![\\w$])`,
   )
-const REFERENCE = (name: string): RegExp => new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`, 'g')
+export const REFERENCE = (name: string): RegExp => new RegExp(`(?<![\\w$])${escapeRegExp(name)}(?![\\w$])`, 'g')
 
 /**
  * A proxy for reuse: an expected helper counts when the change adds net references to it in
  * code files and does not add its own definition of that name.
  */
 export function reuseHits(patch: string, expected: BenchTask['expectedReuse']): number {
-  const source = parsePatch(patch).filter((f) => classifyPath(f.path) === 'source' && CODE_FILE.test(f.path))
+  const source = parsePatch(patch).filter((f) => isIndexable(f.path))
   const net = (select: (line: string) => number): number =>
     source.reduce(
       (n, f) => n + f.added.reduce((a, l) => a + select(l), 0) - f.removed.reduce((a, l) => a + select(l), 0),
