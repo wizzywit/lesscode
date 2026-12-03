@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { gitOutput, replacementsFor, SYMBOL_KINDS, searchSymbols, updateIndex } from '@lesscode/core'
+import { gitOutput, replacementsFor, SYMBOL_KINDS, searchSymbols, type SymbolIndex, updateIndex } from '@lesscode/core'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 
@@ -26,12 +26,19 @@ async function isInstalled(root: string, name: string): Promise<boolean> {
 export function createServer(rootArg: string): McpServer {
   const root = resolve(rootArg)
   const server = new McpServer({ name: 'lesscode', version: '0.0.0' })
+  let building: Promise<SymbolIndex> | null = null
+  const currentIndex = (): Promise<SymbolIndex> => {
+    building ??= updateIndex(root).finally(() => {
+      building = null
+    })
+    return building
+  }
 
   server.registerTool(
     'find_existing_code',
     {
       description:
-        'Search this repository and its installed dependencies for existing functions, components, hooks, classes and types before writing new code. Call it with what the new code should do.',
+        'Search this repository and its installed dependencies for existing functions, components, hooks, classes and types before writing new code. Pass a few short keywords or identifier-like terms, the names of what you would write (for example "polygon area" or "formatNumberCompact"), not a sentence describing the task.',
       inputSchema: {
         query: z.string(),
         kind: z.enum(SYMBOL_KINDS).optional(),
@@ -39,7 +46,7 @@ export function createServer(rootArg: string): McpServer {
       },
     },
     async ({ query, kind, limit }) => {
-      const index = await updateIndex(root)
+      const index = await currentIndex()
       return json(searchSymbols(index, { text: query, kind, limit }))
     },
   )

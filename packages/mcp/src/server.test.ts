@@ -7,6 +7,13 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer } from './server.ts'
 
+const builds = vi.hoisted(() => ({ count: 0 }))
+vi.mock('@lesscode/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@lesscode/core')>()
+  const updateIndex: typeof actual.updateIndex = (...args) => (builds.count++, actual.updateIndex(...args))
+  return { ...actual, updateIndex }
+})
+
 let root = ''
 let client: Client
 
@@ -97,6 +104,52 @@ describe('createServer', () => {
       expect(bad.isError, `limit ${limit}`).toBe(true)
     }
     expect((await call('find_existing_code', { query: 'polygon', limit: 50 })).length).toBeGreaterThan(0)
+  })
+
+  it('shares one index update between calls that arrive while it runs', async () => {
+    builds.count = 0
+    const [first, second] = await Promise.all([
+      call('find_existing_code', { query: 'polygon area' }),
+      call('find_existing_code', { query: 'area of a polygon', limit: 1 }),
+    ])
+    expect(builds.count).toBe(1)
+    expect(first[0].name).toBe('polygonArea')
+    expect(second).toHaveLength(1)
+    await call('find_existing_code', { query: 'polygon area' })
+    expect(builds.count).toBe(2)
+  })
+
+  it('starts a new update after a failed one', async () => {
+    const plain = mkdtempSync(join(tmpdir(), 'lesscode-mcp-plain-'))
+    try {
+      const [a, b] = InMemoryTransport.createLinkedPair()
+      await createServer(plain).connect(a)
+      const c = new Client({ name: 'plain', version: '0.0.0' })
+      await c.connect(b)
+      builds.count = 0
+      const args = { name: 'find_existing_code', arguments: { query: 'x' } }
+      expect((await c.callTool(args)).isError).toBe(true)
+      expect((await c.callTool(args)).isError).toBe(true)
+      expect(builds.count).toBe(2)
+      await c.close()
+    } finally {
+      rmSync(plain, { recursive: true, force: true })
+    }
+  })
+
+  it('shows the local name of a default export', async () => {
+    put('src/Panel.ts', '/** Widget panel. */\nexport default class Panel {}\n')
+    const hits = await call('find_existing_code', { query: 'widget panel' })
+    expect(hits[0]).toMatchObject({ name: 'default', localName: 'Panel', file: 'src/Panel.ts' })
+  })
+
+  it('asks for short keywords or identifier-like terms, not a sentence', async () => {
+    const { tools } = await client.listTools()
+    const description = tools.find((t) => t.name === 'find_existing_code')?.description ?? ''
+    expect(description).toMatch(/short keywords/)
+    expect(description).toMatch(/identifier/)
+    expect(description).toMatch(/not a sentence/)
+    expect(description).not.toMatch(/what the new code should do/)
   })
 
   it('answers concurrent searches and leaves a valid cache', async () => {
