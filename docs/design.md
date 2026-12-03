@@ -164,7 +164,7 @@ Measured 2026-12-02 on Odudu at `ae570a8` (7,978 tracked files; the index holds 
 | `find_existing_code` over MCP, nothing changed | 341 ms | 374 ms |
 | `find_existing_code` over MCP, after a one-file change | 364 ms | 394 ms |
 
-A cold build takes 5.2 s and writes an 8.6 MB cache. The index needs no Rust engine.
+A cold build takes 5.2 s and writes an 8.6 MB cache. The index needs no Rust engine. The cache records an extractor version (`EXTRACTOR_VERSION` in `packages/core/src/symbols/build.ts`); file records and dependency entries written by another version are discarded and rebuilt, so the version is bumped in any change that alters what the extractor or the dependency walk writes.
 
 Before the fixes below, the one-file change took 1,476 ms at p50 and 1,509 ms at p95 (`find_existing_code`: 1,557 ms at p95) on the same idle machine, and 2.9 s at p95 while two benchmark rescores loaded the machine (load average 60 to 100), over the target. The slowest phase was module resolution: every import of every file was resolved again on every update, about 80% of the CPU time; next came the path classes, whose glob matchers were compiled again for every file. The fixes:
 
