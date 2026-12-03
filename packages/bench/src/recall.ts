@@ -11,7 +11,8 @@ import { prepareWorkspace } from './workspace.ts'
 
 /** The results returned for each query. */
 export const RECALL_LIMIT = 10
-const TOP_SHOWN = 3
+/** Hits shown per query in the reports. */
+export const TOP_SHOWN = 3
 
 /**
  * Tasks the agent never solved with reuse in any of the three Bash rounds, from the re-scored results in `bench-results/indexed-2026-12-02/`: the
@@ -51,6 +52,8 @@ export interface QueryProbe {
   rank: number | 'n/a' | null
   top: TopHit[]
 }
+
+export type Rank = QueryProbe['rank']
 
 export interface EntryProbe {
   task: string
@@ -97,15 +100,17 @@ export interface Totals {
   keywords: Recall
 }
 
+/** Recall at 1, 5 and 10 over ranks; `n/a` (a global entry) is left out of `n` and of every count. */
+export function recallOf(ranks: Rank[]): Recall {
+  const chosen = ranks.filter((r) => r !== 'n/a')
+  const within = (k: number): number => chosen.filter((r) => r !== null && r <= k).length
+  return { n: chosen.length, at1: within(1), at5: within(5), at10: within(10) }
+}
+
 /** Recall at 1, 5 and 10 per query type over the entries of the given tasks (all entries when null); global entries are left out. */
 export function recallTotals(entries: EntryProbe[], tasks: string[] | null): Totals {
-  const chosen = entries.filter((e) => e.prompt.rank !== 'n/a' && (tasks === null || tasks.includes(e.task)))
-  const of = (query: 'prompt' | 'keywords'): Recall => {
-    const ranks = chosen.map((e) => e[query].rank).filter((r): r is number => typeof r === 'number')
-    const within = (k: number): number => ranks.filter((r) => r <= k).length
-    return { n: chosen.length, at1: within(1), at5: within(5), at10: within(10) }
-  }
-  return { prompt: of('prompt'), keywords: of('keywords') }
+  const chosen = entries.filter((e) => tasks === null || tasks.includes(e.task))
+  return { prompt: recallOf(chosen.map((e) => e.prompt.rank)), keywords: recallOf(chosen.map((e) => e.keywords.rank)) }
 }
 
 export interface TaskProbe {
@@ -119,10 +124,10 @@ export interface RecallResult {
   entries: EntryProbe[]
 }
 
-const cell = (text: string): string => text.replace(/\|/g, '\\|')
-const share = (hits: number, n: number): string => `${hits}/${n}`
-const rankText = (rank: QueryProbe['rank']): string => (rank === null ? '-' : String(rank))
-const names = (top: TopHit[]): string => (top.length ? cell(top.map((h) => h.name).join(', ')) : '-')
+export const cell = (text: string): string => text.replace(/\|/g, '\\|')
+export const share = (hits: number, n: number): string => `${hits}/${n}`
+export const rankText = (rank: QueryProbe['rank']): string => (rank === null ? '-' : String(rank))
+export const names = (top: TopHit[]): string => (top.length ? cell(top.map((h) => h.name).join(', ')) : '-')
 
 /** The Markdown report: totals, failed tasks, and one row per entry with the top 3 hit names of each query. */
 export function renderRecall(result: RecallResult): string {
@@ -158,16 +163,38 @@ export function renderRecall(result: RecallResult): string {
   return lines.join('\n') + '\n'
 }
 
-/** Checks out the task at its pinned commit, runs its setup, builds the index and probes it; the workspace is deleted afterwards. */
-async function probeWorkspace(task: BenchTask, root: string): Promise<EntryProbe[]> {
+/** Checks out the task at its pinned commit, runs its setup, builds the index and passes it and the checkout to `use`; the workspace is deleted afterwards. */
+export async function withIndexedWorkspace<T>(
+  task: BenchTask,
+  root: string,
+  use: (index: SymbolIndex, dir: string) => Promise<T> | T,
+): Promise<T> {
   const { dir, home } = await prepareWorkspace(task, root)
   try {
     if (task.setup) await runSetup(task.setup, dir)
     const index = await updateIndex(dir, { cacheFile: join(home, 'symbols-recall.json') })
-    return probeTask(index, task)
+    return await use(index, dir)
   } finally {
     await rm(home, { recursive: true, force: true })
   }
+}
+
+/** The tasks to probe: the one named (an unknown id is an error naming the valid ones), else those of `defaults` (every task when null). */
+export async function selectTasks(config: BenchConfig, task: string | undefined, defaults: string[] | null = null): Promise<BenchTask[]> {
+  const all = await loadTasks(config.tasksDir)
+  const wanted = task ? [task] : defaults
+  const tasks = all.filter((t) => wanted === null || wanted.includes(t.id))
+  if (!tasks.length) throw new Error(`no task "${task}"; valid task ids: ${all.map((t) => t.id).join(', ')}`)
+  return tasks
+}
+
+/** Makes `<resultsDir>/<prefix>-<timestamp>/` and the shared workspace root. */
+export async function prepareRun(config: BenchConfig, prefix: string): Promise<{ dir: string; root: string }> {
+  const dir = resolve(config.resultsDir, `${prefix}-${new Date().toISOString().replace(/[:.]/g, '-')}`)
+  await mkdir(dir, { recursive: true })
+  const root = join(tmpdir(), 'pcb-ws')
+  await mkdir(root, { recursive: true })
+  return { dir, root }
 }
 
 export interface RecallOptions {
@@ -176,17 +203,12 @@ export interface RecallOptions {
 
 /** Probes every task (or the one named) and writes `recall.json` and `recall.md` to `<resultsDir>/recall-<timestamp>/`. Costs no tokens. */
 export async function runRecall(config: BenchConfig, options: RecallOptions = {}): Promise<{ dir: string; markdown: string }> {
-  const all = await loadTasks(config.tasksDir)
-  const tasks = all.filter((t) => !options.task || t.id === options.task)
-  if (!tasks.length) throw new Error(`no task "${options.task}"; valid task ids: ${all.map((t) => t.id).join(', ')}`)
-  const dir = resolve(config.resultsDir, `recall-${new Date().toISOString().replace(/[:.]/g, '-')}`)
-  await mkdir(dir, { recursive: true })
-  const root = join(tmpdir(), 'pcb-ws')
-  await mkdir(root, { recursive: true })
+  const tasks = await selectTasks(config, options.task)
+  const { dir, root } = await prepareRun(config, 'recall')
   const result: RecallResult = { tasks: [], entries: [] }
   for (const task of tasks) {
     try {
-      result.entries.push(...(await probeWorkspace(task, root)))
+      result.entries.push(...(await withIndexedWorkspace(task, root, (index) => probeTask(index, task))))
       result.tasks.push({ id: task.id, status: 'ok', error: null })
     } catch (err) {
       result.tasks.push({ id: task.id, status: 'failed', error: message(err) })

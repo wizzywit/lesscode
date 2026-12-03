@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractFile } from './extract.ts'
+import { extractFile, topLevelDeclarations } from './extract.ts'
 
 const one = (path: string, text: string) => extractFile(path, text).exports
 
@@ -319,6 +319,30 @@ describe('extractFile export = expressions', () => {
     ])
     expect(one('a.ts', 'export = function () {}')).toEqual([
       { name: 'default', kind: 'function', line: 1, signature: 'default()', doc: '', uses: [] },
+    ])
+  })
+})
+
+describe('topLevelDeclarations', () => {
+  const list = (text: string) => topLevelDeclarations('a.ts', text).map((d) => `${d.name}${d.fn ? '()' : ''}`)
+
+  it('lists every named top-level declaration, with the function node of function values', () => {
+    expect(
+      list('export function f() {}\nconst g = (a: A) => a\nlet h = function () {} as H\nconst n = 1\nclass C {}\ninterface I {}\ntype T = 1\nenum E {}\nnamespace N {}\nconst { p, q: [r] } = o'),
+    ).toEqual(['f()', 'g()', 'h()', 'n', 'C', 'I', 'T', 'E', 'N', 'p', 'r'])
+  })
+
+  it('leaves out nested declarations and an unnamed default export, and names a named default export by its own name', () => {
+    expect(list('function outer() { function inner() {} }\nexport default function () {}')).toEqual(['outer()'])
+    expect(list('export default function named() {}')).toEqual(['named()'])
+  })
+
+  it('gives one function for an overloaded name and none for declare function', () => {
+    expect(list('function p(a: string): X\nfunction p(a: number): X\nfunction p(a: any): X { throw 1 }\ndeclare function d(a: A): void')).toEqual([
+      'p',
+      'p',
+      'p()',
+      'd',
     ])
   })
 })

@@ -318,6 +318,42 @@ function defaultExpressionSymbol(expr: ts.Expression, stmt: ts.Node, sf: ts.Sour
   return { ...base, kind: 'const', signature: 'default', uses: referencedNames([expr]) }
 }
 
+export type FunctionNode = ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression
+
+export interface TopLevelDeclaration {
+  /** The name the declaration binds in the file. */
+  name: string
+  /**
+   * The function node when the declaration is a function with a body: a function declaration, or a `const`/`let`/`var` initialised with
+   * an arrow or function expression (also under `as`/`satisfies`). Null for every other declaration, and for overload signatures and
+   * `declare function`, so an overloaded function has one entry with a function, its implementation.
+   */
+  fn: FunctionNode | null
+}
+
+/**
+ * Every named top-level declaration of a source file, exported or not, in source order: functions, classes, interfaces, types, enums,
+ * namespaces and variables (a destructuring pattern gives each bound name). An unnamed default export has no name and is left out.
+ */
+export function topLevelDeclarations(path: string, text: string): TopLevelDeclaration[] {
+  const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKindOf(path))
+  const out: TopLevelDeclaration[] = []
+  for (const stmt of sf.statements) {
+    for (const { decl } of declarationsOf(stmt, sf)) {
+      if (decl.local === undefined) continue
+      let fn: FunctionNode | null = null
+      if (ts.isFunctionDeclaration(decl.node)) {
+        fn = decl.node.body ? decl.node : null
+      } else if (ts.isVariableDeclaration(decl.node) && ts.isIdentifier(decl.node.name) && decl.node.initializer) {
+        const init = unwrap(decl.node.initializer)
+        fn = isFunctionLike(init) ? init : null
+      }
+      out.push({ name: decl.local, fn })
+    }
+  }
+  return out
+}
+
 type ImportSource = { specifier: string; imported: string; typeOnly: boolean }
 
 export function extractFile(path: string, text: string): Extracted {

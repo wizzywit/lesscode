@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { type SymbolIndex, updateIndex } from '@lesscode/core'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  declarations, declTaskTotals, declTotals, newDeclarations, probeDeclarations, renderDeclRecall, type DeclRun,
+  declarations, declTaskTotals, declTotals, newDeclarations, probeDeclarations, renderDeclRecall, revertPatch, type DeclRun,
 } from './recall-decl.ts'
 import type { BenchTask } from './task.ts'
 
@@ -81,6 +81,15 @@ describe('declarations', () => {
       'export default function () {}',
     ].join('\n')
     expect(declarations('a.ts', text).map((d) => d.name)).toEqual(['one', 'two', 'three', 'five', 'outer'])
+  })
+
+  it('counts an overloaded function once, and skips declare function and overload signatures', () => {
+    const text = 'function p(a: string): X\nfunction p(a: number): X\nfunction p(a: string | number): X { throw 1 }\ndeclare function d(a: A): void'
+    expect(sig(text)).toEqual(['p: p a X'])
+  })
+
+  it('names a named default export by its own name', () => {
+    expect(sig('export default function named(a: A) {}')).toEqual(['named: named a A'])
   })
 
   it('reads tsx and js files', () => {
@@ -175,6 +184,26 @@ describe('probeDeclarations', () => {
   })
 })
 
+describe('revertPatch', () => {
+  it('reverses an applied patch', () => {
+    const dir = repo({ 'a.ts': 'export const a = 1\n' })
+    const patch = patchOf(dir, { 'a.ts': 'export const a = 2\n' })
+    execFileSync('git', ['apply', '-'], { cwd: dir, input: patch })
+    revertPatch(dir, patch)
+    expect(execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8' })).toBe('')
+  })
+
+  it('resets the workspace to its commit when the reverse does not apply, and rethrows', () => {
+    const dir = repo({ 'a.ts': 'export const a = 1\n' })
+    const patch = patchOf(dir, { 'a.ts': 'export const a = 2\n', 'new.ts': 'export const n = 1\n' })
+    execFileSync('git', ['apply', '-'], { cwd: dir, input: patch })
+    writeFileSync(join(dir, 'a.ts'), 'export const a = 3\n')
+    expect(() => revertPatch(dir, patch)).toThrow()
+    expect(execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8' })).toBe('')
+    expect(readFileSync(join(dir, 'a.ts'), 'utf8')).toBe('export const a = 1\n')
+  })
+})
+
 describe('totals and report', () => {
   const q = (rank: number | null, by: string | null = rank === null ? null : 'f') => ({ rank, by, top: [] })
   const run = (taskId: string, round: string, name: number | null, signature: number | null, status: DeclRun['status'] = 'ok'): DeclRun => ({
@@ -203,5 +232,6 @@ describe('totals and report', () => {
     expect(md).toContain('| signature | 3 | 0/3 | 1/3 | 1/3 |')
     expect(md).toContain('| t2 | r2 | no patch |')
     expect(md).toContain('| t1 | r1 | 1: f | s | - | 4 |')
+    expect(md).toContain('| t2 | r1 | 1: f | s | - | - | - | f: - | - | f: - |')
   })
 })

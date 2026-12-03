@@ -164,6 +164,8 @@ describe('bench recall --declarations', () => {
     await mkdir(join(base, 'tasks', 'x1'), { recursive: true })
     const task = { id: 'x1', repo: join(base, 'repo'), commit, prompt: 'p', test: 'true', expectedReuse: [{ symbol: 'polygonArea', from: 'geo.ts' }] }
     await writeFile(join(base, 'tasks', 'x1', 'task.json'), JSON.stringify(task))
+    await mkdir(join(base, 'rounds', 'r3'), { recursive: true })
+    await writeFile(join(base, 'rounds', 'r3', 'x1.baseline.json'), '{}')
     for (const [round, text] of [['r1', patch], ['r2', '']]) {
       await mkdir(join(base, 'rounds', round), { recursive: true })
       await writeFile(join(base, 'rounds', round, 'x1.baseline.json'), '{}')
@@ -173,7 +175,7 @@ describe('bench recall --declarations', () => {
     await writeFile(join(base, 'bench.json'), JSON.stringify(config))
   }
   const probe = (...extra: string[]) =>
-    cli('recall', '--declarations', '--task', 'x1', '--runs', 'rounds/r1', '--runs', 'rounds/r2', '--config', 'bench.json', ...extra)
+    cli('recall', '--declarations', '--task', 'x1', '--runs', 'rounds/r1', '--runs', 'rounds/r2', '--runs', 'rounds/r3', '--config', 'bench.json', ...extra)
 
   it('probes the declarations of saved runs, prints the Markdown and writes recall-decl.json and recall-decl.md', { timeout: 30_000 }, async () => {
     await setup()
@@ -181,10 +183,11 @@ describe('bench recall --declarations', () => {
     expect(out).toContain('| signature | 1 | 1/1 | 1/1 | 1/1 |')
     expect(out).toContain('| x1 | r1 | 1: polygonAreaOf | polygonArea | 1 | 1 | polygonAreaOf | polygonArea | polygonAreaOf | polygonArea |')
     expect(out).toContain('| x1 | r2 | no patch |')
+    expect(out).toContain('| x1 | r3 | no patch |')
     const [dir] = (await readdir(join(base, 'results'))).filter((d) => d.startsWith('recall-decl-'))
     expect(await readFile(join(base, 'results', dir, 'recall-decl.md'), 'utf8')).toBe(out)
     const json = JSON.parse(await readFile(join(base, 'results', dir, 'recall-decl.json'), 'utf8'))
-    expect(json.runs).toHaveLength(2)
+    expect(json.runs).toHaveLength(3)
     expect(json.totals.signature).toEqual({ n: 1, at1: 1, at5: 1, at10: 1 })
   })
 
@@ -194,6 +197,13 @@ describe('bench recall --declarations', () => {
     const out = await probe('--out', file)
     expect(await readFile(file, 'utf8')).toBe(out)
     expect(await readdir(join(base, 'rounds', 'r1'))).toEqual(['x1.baseline.json', 'x1.baseline.patch'])
+  })
+
+  it('rejects --runs without --declarations with a usage error', async () => {
+    await setup()
+    await expect(cli('recall', '--runs', 'rounds/r1', '--config', 'bench.json')).rejects.toMatchObject({
+      stderr: expect.stringContaining('--runs needs --declarations'),
+    })
   })
 
   it('names the valid tasks for an unknown --task', async () => {

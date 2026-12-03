@@ -85,6 +85,10 @@ async function main(argv: string[]): Promise<number> {
     return 0
   }
   if (command === 'recall') {
+    if (values.runs && !values.declarations) {
+      console.error(`--runs needs --declarations\n${USAGE}`)
+      return 1
+    }
     const config = await readConfig(values.config)
     const { markdown } = values.declarations
       ? await runDeclarationRecall(config, { task: values.task, runs: values.runs })
