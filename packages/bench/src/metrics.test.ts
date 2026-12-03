@@ -1,10 +1,9 @@
-import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { countClones, diffWarnings, INFRA_FAILURE_PATTERNS, isInfraFailure, reuseHits, runTests } from './metrics.ts'
+import { git as isolatedGit } from './exec.ts'
 
 const dirs: string[] = []
 const tmp = async (): Promise<string> => {
@@ -189,7 +188,7 @@ describe('countClones', () => {
 
   it('ignores git-ignored files', async () => {
     const dir = await tmp()
-    await promisify(execFile)('git', ['init', '-q'], { cwd: dir })
+    await isolatedGit(dir, ['init', '-q'])
     await writeFile(join(dir, '.gitignore'), 'dist/\n')
     await writeFile(join(dir, 'a.ts'), fn('f'))
     await mkdir(join(dir, 'dist'))
@@ -216,7 +215,7 @@ describe('countClones', () => {
 
   it('ignores the user global gitignore', async () => {
     const dir = await tmp()
-    await promisify(execFile)('git', ['init', '-q'], { cwd: dir })
+    await isolatedGit(dir, ['init', '-q'])
     await writeFile(join(dir, 'a.ts'), fn('f'))
     await writeFile(join(dir, 'b.ts'), fn('f'))
     const home = await tmp()

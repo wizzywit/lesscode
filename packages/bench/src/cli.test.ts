@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { NO_RESULT } from './agent.ts'
 import type { RunResult } from './run.ts'
+import { git as isolatedGit } from './exec.ts'
 
 const run = promisify(execFile)
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url))
@@ -70,13 +71,13 @@ afterEach(async () => {
 describe('bench run', () => {
   it('runs the reference solutions with --reference', { timeout: 30_000 }, async () => {
     const git = (...args: string[]) =>
-      run('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: join(base, 'repo') })
+      isolatedGit(join(base, 'repo'), ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args])
     await mkdir(join(base, 'repo'))
     await git('init', '-q')
     await writeFile(join(base, 'repo', 'a.txt'), 'one\n')
     await git('add', '-A')
     await git('commit', '-q', '-m', 'first')
-    const commit = (await git('rev-parse', 'HEAD')).stdout.trim()
+    const commit = (await git('rev-parse', 'HEAD')).trim()
     await mkdir(join(base, 'tasks', 'x1'), { recursive: true })
     const task = { id: 'x1', repo: join(base, 'repo'), commit, prompt: 'p', test: 'test -f b.txt', expectedReuse: [] }
     await writeFile(join(base, 'tasks', 'x1', 'task.json'), JSON.stringify(task))
@@ -102,13 +103,13 @@ describe('bench run', () => {
 describe('bench recall', () => {
   const setup = async (): Promise<void> => {
     const git = (...args: string[]) =>
-      run('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: join(base, 'repo') })
+      isolatedGit(join(base, 'repo'), ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args])
     await mkdir(join(base, 'repo'))
     await git('init', '-q')
     await writeFile(join(base, 'repo', 'geo.ts'), '/** Area of a polygon. */\nexport function polygonArea(): number { return 0 }\n')
     await git('add', '-A')
     await git('commit', '-q', '-m', 'first')
-    const commit = (await git('rev-parse', 'HEAD')).stdout.trim()
+    const commit = (await git('rev-parse', 'HEAD')).trim()
     for (const id of ['x1', 'x2']) {
       await mkdir(join(base, 'tasks', id), { recursive: true })
       const task = {
@@ -151,16 +152,16 @@ describe('bench recall', () => {
 describe('bench recall --declarations', () => {
   const setup = async (): Promise<void> => {
     const git = (...args: string[]) =>
-      run('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: join(base, 'repo') })
+      isolatedGit(join(base, 'repo'), ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args])
     await mkdir(join(base, 'repo'))
     await git('init', '-q')
     await writeFile(join(base, 'repo', 'geo.ts'), 'export function polygonArea(points: number[]): number { return 0 }\n')
     await git('add', '-A')
     await git('commit', '-q', '-m', 'first')
-    const commit = (await git('rev-parse', 'HEAD')).stdout.trim()
+    const commit = (await git('rev-parse', 'HEAD')).trim()
     await writeFile(join(base, 'repo', 'area.ts'), 'export function polygonAreaOf(points: number[]): number { return 1 }\n')
     await git('add', '-A')
-    const patch = (await git('diff', '--cached', '--no-renames')).stdout
+    const patch = await git('diff', '--cached', '--no-renames')
     await mkdir(join(base, 'tasks', 'x1'), { recursive: true })
     const task = { id: 'x1', repo: join(base, 'repo'), commit, prompt: 'p', test: 'true', expectedReuse: [{ symbol: 'polygonArea', from: 'geo.ts' }] }
     await writeFile(join(base, 'tasks', 'x1', 'task.json'), JSON.stringify(task))

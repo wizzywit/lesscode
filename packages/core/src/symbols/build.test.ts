@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultCacheFile, EXTRACTOR_VERSION, isIndexable, updateIndex } from './build.ts'
 import { extractFile } from './extract.ts'
+import { isolatedGitEnv } from './git.ts'
 import { createResolver } from './resolve.ts'
 
 const reads = vi.hoisted(() => ({ paths: [] as string[] }))
@@ -22,7 +23,7 @@ let root = ''
 const git = (...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], {
     cwd: root,
-    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    env: isolatedGitEnv(),
     stdio: 'pipe',
   })
 
@@ -476,7 +477,7 @@ describe('updateIndex dependencies', () => {
       writeFileSync(join(outer, 'node_modules/ghost/index.d.ts'), 'export declare const g: number;\n')
       const inner = join(outer, 'repo')
       mkdirSync(inner)
-      const run = (...a: string[]) => execFileSync('git', a, { cwd: inner, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } })
+      const run = (...a: string[]) => execFileSync('git', a, { cwd: inner, env: isolatedGitEnv() })
       run('init', '-q')
       writeFileSync(join(inner, 'a.ts'), "import { g } from 'ghost'\nexport const h = g\n")
       const index = await updateIndex(inner)

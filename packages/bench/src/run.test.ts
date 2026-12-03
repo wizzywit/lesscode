@@ -10,6 +10,7 @@ import { countClones, runTests } from './metrics.ts'
 import { agentCommandFor, harnessDirty, runBench, type BenchConfig, type RunResult } from './run.ts'
 import { captureDiff } from './workspace.ts'
 import { updateIndex } from '@lesscode/core'
+import { git as isolatedGit } from './exec.ts'
 
 vi.mock('./metrics.ts', async (original) => {
   const actual = await original<typeof import('./metrics.ts')>()
@@ -49,7 +50,7 @@ const GIT = [
   '-c', 'core.hooksPath=/dev/null',
 ]
 const git = async (cwd: string, ...args: string[]): Promise<string> =>
-  (await run('git', [...GIT, ...args], { cwd })).stdout.trim()
+  (await isolatedGit(cwd, [...GIT, ...args])).trim()
 
 let base: string
 let commit: string
@@ -498,7 +499,7 @@ describe('runBench', () => {
   })
 
   it('warns when the agent patch mentions the harness checkout or its task files', async () => {
-    const root = (await run('git', ['rev-parse', '--show-toplevel'], { cwd: dirname(FAKE) })).stdout.trim()
+    const root = (await isolatedGit(dirname(FAKE), ['rev-parse', '--show-toplevel'])).trim()
     config.agent = { command: [process.execPath, FAKE, 'write-text', `// see ${root}/bench/tasks/x/held-out/a.test.ts`] }
     const result = await read(await runBench(config, { task: 't1', variant: 'a' }), 't1.a.json')
     expect(result.warnings).toContain("the agent's patch mentions the harness checkout or a task's held-out or reference files")

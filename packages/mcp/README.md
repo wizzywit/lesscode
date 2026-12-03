@@ -24,7 +24,7 @@ This assumes `lesscode-mcp` is on the `PATH` (for example through `pnpm link`); 
 
 - The repository root must be a git repository. The server lists files with `git ls-files`, so a directory that is not a git repository makes every call return an error ("not a git repository").
 - The index cache is `<git dir>/lesscode/symbols-v1.json` (`.git/lesscode/symbols-v1.json` in an ordinary checkout). It is inside the git directory, so it is never committed; delete it to force a rebuild. A cache written by another version of the extractor, or one that is corrupt, is rebuilt and never trusted.
-- The first call builds the index cold: 5.2 s on Odudu (about 6,000 TypeScript files; measured, see [docs/design.md](../../docs/design.md)). Later calls update it incrementally. Calls that arrive while an update runs share it.
+- The first call builds the index cold: 5.2 s on Odudu (about 6,000 TypeScript files; measured, see [docs/design.md](../../docs/design.md)). Later calls update it incrementally. Calls that arrive while an update runs share it, so such a call sees the index as of that update's file scan; an edit saved after the scan began shows on the next call.
 
 ## Tools
 

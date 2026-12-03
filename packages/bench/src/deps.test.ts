@@ -1,15 +1,13 @@
-import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { addedDependencies, missingFromRegistry, registryName, trustedScopes } from './deps.ts'
+import { git as isolatedGit } from './exec.ts'
 
-const run = promisify(execFile)
 const GIT = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false']
 const git = async (cwd: string, ...args: string[]): Promise<string> =>
-  (await run('git', [...GIT, ...args], { cwd })).stdout.trim()
+  (await isolatedGit(cwd, [...GIT, ...args])).trim()
 
 const dirs: string[] = []
 afterEach(async () => {

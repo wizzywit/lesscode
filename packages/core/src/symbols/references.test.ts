@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { isolatedGitEnv } from './git.ts'
 import { type DependencyExports, EXTRACTOR_VERSION, type SymbolIndex, updateIndex } from './build.ts'
 import { extractFile } from './extract.ts'
 import { type ReferenceStats, exportersOf, findExports, referenceMap, referencesTo } from './references.ts'
@@ -218,7 +219,7 @@ describe('against updateIndex on a temp repo', () => {
 
   it('resolves barrels, renames, namespaces and cycles on a real index', async () => {
     root = mkdtempSync(join(tmpdir(), 'lesscode-refs-'))
-    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+    const env = isolatedGitEnv()
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: root, env, stdio: 'pipe' })
     git('init', '-q')
     const files: Record<string, string> = {

@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { rescoreRun } from './rescore.ts'
 import { type BenchConfig, type RunResult, runBench } from './run.ts'
+import { git as isolatedGit } from './exec.ts'
 
 vi.mock('./deps.ts', async (original) => {
   const actual = await original<typeof import('./deps.ts')>()
@@ -52,12 +53,12 @@ beforeEach(async () => {
   await mkdir(process.env.TMPDIR)
   const repo = join(base, 'repo')
   await mkdir(repo)
-  await run('git', [...GIT, 'init', '-q'], { cwd: repo })
+  await isolatedGit(repo, [...GIT, 'init', '-q'])
   await writeFile(join(repo, 'a.txt'), 'one\n')
   await writeFile(join(repo, 'geo.ts'), 'export function polygonArea(p: number[]): number { return 0 }\n')
-  await run('git', [...GIT, 'add', '-A'], { cwd: repo })
-  await run('git', [...GIT, 'commit', '-q', '-m', 'first'], { cwd: repo })
-  commit = (await run('git', ['rev-parse', 'HEAD'], { cwd: repo })).stdout.trim()
+  await isolatedGit(repo, [...GIT, 'add', '-A'])
+  await isolatedGit(repo, [...GIT, 'commit', '-q', '-m', 'first'])
+  commit = (await isolatedGit(repo, ['rev-parse', 'HEAD'])).trim()
   config = {
     tasksDir: join(base, 'tasks'),
     resultsDir: join(base, 'results'),
