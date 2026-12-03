@@ -497,7 +497,7 @@ export function extractFile(path: string, text: string): Extracted {
   visit(sf)
 
   const exportedLocals = new Set(exports.map((e) => e.localName ?? e.name))
-  const unexported = [...locals].filter(([name]) => !exportedLocals.has(name)).map(([name, decl]) => ({ name, uses: decl.uses() }))
+  const unexported = [...locals].filter(([name, decl]) => !exportedLocals.has(decl.local ?? name)).map(([name, decl]) => ({ name, uses: decl.uses() }))
 
   return { path, exports, reExports, imports, memberUses: [...members].sort(), globalUses: [...globals].sort(), locals: unexported }
 }

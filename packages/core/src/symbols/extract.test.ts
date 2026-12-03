@@ -346,3 +346,16 @@ describe('topLevelDeclarations', () => {
     ])
   })
 })
+
+describe('extractFile locals', () => {
+  it('does not list a default-exported named declaration as a local', () => {
+    const r = extractFile('a.ts', 'import { h } from "./h"\nexport default function Foo() { return h() }\nfunction helper() { return h() }\n')
+    expect(r.exports.map((e) => e.localName ?? e.name)).toEqual(['Foo'])
+    expect(r.locals).toEqual([{ name: 'helper', uses: ['h'] }])
+  })
+
+  it('does not list a default-exported class or a default-exported local as a local', () => {
+    expect(extractFile('a.ts', 'export default class Box {}\n').locals).toEqual([])
+    expect(extractFile('a.ts', 'const x = 1\nexport default x\n').locals).toEqual([])
+  })
+})
