@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { SymbolIndex } from './build.ts'
+import { EXTRACTOR_VERSION, type SymbolIndex } from './build.ts'
 import { searchSymbols } from './search.ts'
 import type { ExportedSymbol, FileRecord, SymbolKind } from './types.ts'
 
@@ -28,6 +28,7 @@ const file = (path: string, exports: ExportedSymbol[], extra: Partial<FileRecord
 
 const indexOf = (files: FileRecord[], dependencies: SymbolIndex['dependencies'] = {}): SymbolIndex => ({
   version: 1,
+  extractorVersion: EXTRACTOR_VERSION,
   root: '/r',
   files: Object.fromEntries(files.map((f) => [f.path, f])),
   dependencies,
@@ -109,5 +110,20 @@ describe('searchSymbols', () => {
   it('returns nothing when no token matches', () => {
     const index = indexOf([file('src/a.ts', [sym('clamp')])])
     expect(searchSymbols(index, { text: 'zzz qqq' })).toEqual([])
+  })
+
+  it('counts the importing files only, not the file of the helper', () => {
+    const index = indexOf([
+      file('src/geo.ts', [sym('polygonArea', { uses: [] }), sym('Foo', { uses: ['polygonArea'] })]),
+      file('src/b.ts', [], { imports: [{ specifier: './geo', names: [{ imported: 'polygonArea', local: 'polygonArea' }], namespace: null, typeOnly: false }], resolved: { './geo': 'src/geo.ts' } }),
+    ])
+    expect(searchSymbols(index, { text: 'polygon area' })[0]).toMatchObject({ name: 'polygonArea', importers: 1 })
+  })
+
+  it('shows the local name of a default export', () => {
+    const index = indexOf([file('src/Foo.tsx', [sym('default', { localName: 'Foo', signature: 'class Foo' }), sym('plain')])])
+    const hits = searchSymbols(index, { text: 'foo plain' })
+    expect(hits.find((h) => h.name === 'default')?.localName).toBe('Foo')
+    expect(hits.find((h) => h.name === 'plain')).not.toHaveProperty('localName')
   })
 })

@@ -4,6 +4,8 @@ import type { ExportedSymbol, SymbolKind } from './types.ts'
 
 export interface SearchHit {
   name: string
+  /** The name the file declares it by, when that differs from the export name (a default export). */
+  localName?: string
   kind: SymbolKind
   file: string
   line: number | null
@@ -52,9 +54,10 @@ export function searchSymbols(
         if (pathTokens.has(t)) sum += 0.5
       }
       if (sum === 0) continue
-      const importers = referencesTo(index, { file, name: s.name }, map).length
+      const importers = referencesTo(index, { file, name: s.name }, map).filter((f) => f !== file).length
       const hit: SearchHit = {
         name: s.name,
+        ...(s.localName !== undefined ? { localName: s.localName } : {}),
         kind: s.kind,
         file,
         line: line(s),
