@@ -133,6 +133,35 @@ Rank of each missed helper and the top 3 hit names of each query (`-`: not in th
 
 None of the five missed helpers was in the top 10 of either query, so lexical search would have shown 0 of 5 of them in the top 5. What outranked them is, for the three excalidraw tasks, other functions of `packages/element` and `packages/excalidraw` (`getTextBindingForArrowEndpoint`, `getTextElementWithAccuratePosition`, `updateBoundArrow`, `getFreedrawStrokeCenterPoints`, `getSelectionStateForElements` and similar), and for odudu-005 transaction helpers and handlers (`withTenantRetrying`, `withEachTenantExclusive`, `withSavepoint`; `adminTx`, `oweRecoveryCodesIfFactorWithoutCodes`, `onSecondFactorRemoved`). The prompts of excalidraw-002, -003 and -005 do not name the helper or its package. For excalidraw-007 the `keywords` top 3 are `default`, `getDropdownMenuItemClassName` and `useHandleLibrary`. A query of the words `polygon area` against the excalidraw-002 index, run by hand outside the probe, ranked `polygonSignedArea` and `polygonArea` first and second; it is not part of the method and not in the totals.
 
+#### Declaration queries
+
+`bench recall --declarations` (see [docs/benchmark.md](../docs/benchmark.md)) asked, at no token cost, whether the name or signature of the function the agent wrote would have shown the helper it should have reused. It ran on the 15 saved runs of the five missed tasks (the three Bash rounds `2026-12-02T12-36-55-105Z`, `T13-38-31-845Z` and `T15-07-02-366Z` of `indexed-2026-12-02/`, read only) at harness `ced51a1` on Node 24.15.0, on 2026-12-03; all 15 runs had a patch and were probed, none failed. The base index of a task is the pinned commit after `setup`; the new declarations of a run are the top-level functions and arrow or function-expression consts its patch adds to non-test source files (class methods and nested functions are out of scope). Two queries per declaration, each `limit: 10`: `name` and `signature` (name, parameter names, annotation type names). The result directory is `bench-results/recall-decl-2026-12-03T08-14-27-636Z/` (git-ignored; `recall-decl.json`, `recall-decl.md`, `run.log`).
+
+Totals over the run x entry pairs, next to the prompt-based queries of the table above (missed entries only; each missed task has one entry, so 5 entries for the prompt queries and 15 run x entry pairs for the declaration queries):
+
+| Query | n | recall@1 | recall@5 | recall@10 |
+| --- | --- | --- | --- | --- |
+| prompt (full task prompt) | 5 | 0/5 | 0/5 | 0/5 |
+| keywords (prompt without stop words) | 5 | 0/5 | 0/5 | 0/5 |
+| declaration name | 15 | 1/15 | 1/15 | 1/15 |
+| declaration signature | 15 | 1/15 | 1/15 | 1/15 |
+
+Per task, with any round counting: excalidraw-002 found (1 of 5 tasks), the other four 0. Per run (`-`: not in the top 10 or no new declaration; the rank in the first row is the alternatives name `polygonSignedArea`, which the matcher accepts, at rank 1; the real `polygonArea` is rank 2 of the `name` query):
+
+| Task | Round | New declarations | Rank (name) | Rank (signature) | Best declaration | Top 3 of its signature query |
+| --- | --- | --- | --- | --- | --- | --- |
+| excalidraw-002 | 12-36-55 | 2: getPolygonArea, getElementArea | 1 | 1 | getPolygonArea | polygonSignedArea, LINE_POLYGON_POINT_MERGE_DISTANCE, getAllHoveredElementAtPoint |
+| excalidraw-002 | 13-38-31 | 1: getElementArea | - | - | - | - |
+| excalidraw-002 | 15-07-02 | 1: getElementArea | - | - | - | - |
+| excalidraw-003 | 12-36-55, 13-38-31, 15-07-02 | 2 each: distanceToSegment, reduceFreedrawPoints | - | - | - | - |
+| excalidraw-005 | 12-36-55 | 2: roundToOneDecimal, formatShapeCount | - | - | - | - |
+| excalidraw-005 | 13-38-31, 15-07-02 | 2 each: trim, formatShapeCount | - | - | - | - |
+| excalidraw-007 | 12-36-55, 13-38-31, 15-07-02 | 1 each: getLibraryFileName | - | - | - | - |
+| odudu-005 | 12-36-55 | 1: leavesNoSignIn | - | - | - | - |
+| odudu-005 | 13-38-31, 15-07-02 | 0 | - | - | - | - |
+
+The declaration queries would have shown one of the five missed helpers in the top 5, `polygonArea` of excalidraw-002, in one of its three runs (the name `getPolygonArea` of round 12-36-55; both queries ranked it first). In the other two excalidraw-002 runs the agent wrote only `getElementArea`, whose queries return `getSelectionStateForElements`, `getBoundTextElement` and `ExcalidrawElement` (the signature query is dominated by the type name). The other four helpers were never in the top 10 of any query: for excalidraw-003 the new `distanceToSegment` and `reduceFreedrawPoints` queries return `distanceToLineSegment`, `distancePointToSegment` and `getFreedrawStrokeCenterPoints`, not the `points-on-curve` package; for excalidraw-005 `formatShapeCount count` returns `getElementShape`, `getShapeActionPredicates` and `ShapeCache`, `trim value` returns `useAppStateValue`, `ValueOf` and `RangeValue`, none sharing a word with `nFormatter`; for excalidraw-007 `getLibraryFileName libraryItems LibraryItems` returns `getDropdownMenuItemClassName`, `getLibraryItemsHash` and `LibraryItem`, with nothing named like `getDateTime`; for odudu-005 `leavesNoSignIn` returns `bffSignInTakesNoChoices`, `noPendingSignIn` and `SignInTraces`, and in two of the three runs the agent added no top-level declaration at all (it edited `capability.ts` and `usecase/subjects.ts` in place), so there was no declaration to query with. The name and signature queries gave the same recall in every run; the signature query changed the top 3 only by adding type-name hits (`ExcalidrawElement`, `LibraryItem`, `lineSegment`).
+
 ## Writing a task
 
 A task is a folder under `tasks/` whose name is the task id. It holds `task.json` and, for held-out tests, a `held-out/` folder.
